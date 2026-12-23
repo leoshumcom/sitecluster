@@ -573,7 +573,7 @@ async function renderDesign() {
         <span style="width:16px;height:16px;border-radius:50%;background:${esc(pal.primary || '#000')};display:inline-block"></span>
         <span style="width:16px;height:16px;border-radius:50%;background:${esc(pal.accent || '#000')};display:inline-block"></span>
         <span style="width:16px;height:16px;border-radius:50%;background:${esc(pal.bg || '#fff')};border:1px solid #ddd;display:inline-block"></span>
-        <span class="hint">首页 ${a.homeBytes} B / 预算 8192 B · 关键 CSS ${a.cssBytes} B / 预算 4096 B · JS ${a.jsBytes} KB · 已发布 ${q.pages} 页</span>
+        <span class="hint">首页 ${a.homeBytes} B / 预算 13312 B · 关键 CSS ${a.cssBytes} B / 预算 4096 B · JS ${a.jsBytes} KB · 已发布 ${q.pages} 页</span>
       </div>
       ${a.violations.length ? `<div class="err-line">${a.violations.map(esc).join('；')}</div>` : '<div class="hint">性能门禁通过：0 阻塞 JS、无外部资源、内联关键 CSS</div>'}
       <div class="card-actions">
@@ -584,7 +584,7 @@ async function renderDesign() {
     </div>`);
   }
   $('#content').innerHTML = `
-    <div class="callout">每站独立骨架：布局网格、DOM 组件顺序、类名前缀、导航层级、URL 形态、Schema 类型与配色互不共享；生成物不含平台注释与统一 meta generator。性能硬门禁：首页 HTML &lt; 8KB、关键 CSS 内联 &lt; 4KB、0 JS。</div>
+    <div class="callout">每站独立骨架：布局网格、DOM 组件顺序、类名前缀、导航层级、URL 形态、Schema 类型与配色互不共享；生成物不含平台注释与统一 meta generator。性能硬门禁：首页 HTML &lt; 13KB、关键 CSS 内联 &lt; 4KB、0 JS。</div>
     <div class="kpis">
       <div class="kpi"><div class="kpi-label">独立外观站点</div><div class="kpi-value">${cards.length}</div></div>
       <div class="kpi"><div class="kpi-label">已采集指纹</div><div class="kpi-value">${fps.items.filter((x) => x.scope).length || fps.items.length}</div></div>
@@ -931,7 +931,7 @@ async function templatePreview(id) {
       <div class="preview-meta">
         <span class="badge">骨架 ${esc(m.skeleton || '—')}</span>
         <span class="badge">类名前缀 ${esc(m.classPrefix || '—')}</span>
-        <span class="badge">首页 ${a.homeBytes ?? '—'} B / 8192 B</span>
+        <span class="badge">首页 ${a.homeBytes ?? '—'} B / 13312 B</span>
         <span class="badge">CSS ${a.cssBytes ?? '—'} B / 4096 B</span>
         <span class="badge ${a.pass ? 'ok' : 'warn'}">${a.pass ? '性能门禁通过' : '门禁未过'}</span>
       </div>

@@ -4,7 +4,9 @@ const { guessContentType } = require('./cloudflare');
 const { getActiveProfile, ensureProfile, renderProfileCss } = require('./design');
 const i18n = require('./i18n');
 
-const HOME_HTML_BUDGET = 8192;
+// 营销型首页需容纳分类菜单、Hero 双按钮与信任条、买家关注点、产品、场景、认证、FAQ 与询盘表单；
+// 13 KB 内联 CSS 经 gzip 约 4 KB，仍满足秒开；CSS/内容页/0 JS 红线不变。
+const HOME_HTML_BUDGET = 13312;
 const DETAIL_HTML_BUDGET = 24576;
 const CSS_BUDGET = 4096;
 
@@ -42,21 +44,23 @@ function mergeConfig(templateConfig = {}, siteConfig = {}, site = {}) {
   cfg.lang = info.htmlLang;
   cfg.ogLocale = info.ogLocale;
   cfg.dir = info.dir;
+  // 非英语站点：UI 外壳按语种本地化；模板自带的行业营销文案优先保留，
+  // 仅在模板与站点都未提供时使用通用本地化回退文案。
   if (cfg.langCode !== 'en' && cfg.langCode !== 'zh') {
     const copy = i18n.localizedTemplateCopy(cfg.langCode);
     if (copy) {
-      cfg.tagline = siteConfig.tagline || copy.tagline;
-      cfg.heroTitle = siteConfig.heroTitle || copy.heroTitle;
-      cfg.heroSubtitle = siteConfig.heroSubtitle || copy.heroSubtitle;
-      cfg.about = siteConfig.about || copy.about;
-      cfg.features = siteConfig.features || copy.features;
-      cfg.stats = siteConfig.stats || copy.stats;
+      cfg.tagline = siteConfig.tagline || templateConfig.tagline || copy.tagline;
+      cfg.heroTitle = siteConfig.heroTitle || templateConfig.heroTitle || copy.heroTitle;
+      cfg.heroSubtitle = siteConfig.heroSubtitle || templateConfig.heroSubtitle || copy.heroSubtitle;
+      cfg.about = siteConfig.about || templateConfig.about || copy.about;
+      cfg.features = siteConfig.features || templateConfig.features || copy.features;
+      cfg.stats = siteConfig.stats || templateConfig.stats || copy.stats;
       cfg.seo = {
         ...cfg.seo,
-        title: siteConfig.seo?.title || copy.seoTitle,
-        description: siteConfig.seo?.description || copy.seoDescription
+        title: siteConfig.seo?.title || templateConfig.seo?.title || copy.seoTitle,
+        description: siteConfig.seo?.description || templateConfig.seo?.description || copy.seoDescription
       };
-      if (!siteConfig.products) {
+      if (!siteConfig.products && !templateConfig.products) {
         const d = i18n.dictFor(cfg.langCode);
         cfg.products = [
           { name: d.products, desc: '' },
@@ -78,15 +82,33 @@ function pagePathHref(path) {
   return p.startsWith('/') ? p : '/' + p;
 }
 
+function renderNavLinks(cfg, dict, k, c) {
+  const groups = Array.isArray(cfg.nav) && cfg.nav.length
+    ? cfg.nav
+    : (c.navItems || ['products', 'about', 'contact']).map((key) => ({
+      label: dict[key] || key,
+      href: key === 'products' ? '#products' : key === 'about' ? '#about' : '#contact'
+    }));
+  return groups.map((g) => {
+    const label = esc(typeof g === 'string' ? g : (g.label || ''));
+    const href = typeof g === 'string' ? '#contact' : (g.href || '#contact');
+    const items = typeof g === 'object' ? g.items : null;
+    if (Array.isArray(items) && items.length) {
+      return `<details class="${k}-drop"><summary>${label}</summary><div class="${k}-menu">${items.slice(0, 3).map((it) => {
+        const l = typeof it === 'string' ? it : (it.label || '');
+        const h = typeof it === 'string' ? href : (it.href || href);
+        return `<a href="${esc(h)}">${esc(l)}</a>`;
+      }).join('')}</div></details>`;
+    }
+    return `<a href="${esc(href)}">${label}</a>`;
+  }).join('');
+}
+
 function renderNav(profile, cfg, dict, k) {
   const c = profile.components || {};
-  const links = (c.navItems || ['products', 'about', 'contact']).map((key) => {
-    const label = dict[key] || key;
-    const href = key === 'products' ? '#products' : key === 'about' ? '#about' : '#contact';
-    return `<a href="${href}">${esc(label)}</a>`;
-  }).join('');
+  const links = renderNavLinks(cfg, dict, k, c);
   const brand = `<a class="${k}-brand" href="/">${esc(cfg.brand)}</a>`;
-  const cta = `<a class="${k}-cta" href="#contact">${esc(dict.getQuote)}</a>`;
+  const cta = `<a class="${k}-cta" href="#contact">${esc(cfg.cta?.primary || dict.getQuote)}</a>`;
   if (c.nav === 'sidebar') {
     return `<aside class="${k}-side"><div class="${k}-wrap">${brand}<nav class="${k}-sidelinks">${links}${cta}</nav></div></aside>`;
   }
@@ -165,6 +187,16 @@ function renderEvidenceIndex(profile, cfg, ctx) {
   return `${renderNav(profile, cfg, dict, k)}<main>${main}</main>${renderFooter(cfg, dict, profile, true)}`;
 }
 
+function cardsHtml(items, k, limit = 4) {
+  return (items || []).slice(0, limit).map((it) => {
+    const title = it.title || it.name || '';
+    const text = it.text || it.desc || it.description || it.summary || '';
+    const tag = it.badge ? `<div class="${k}-tag">${esc(it.badge)}</div>` : '';
+    const meta = it.spec || it.moq ? `<p class="${k}-muted" style="font-size:.82rem;margin-top:6px">${esc([it.spec, it.moq].filter(Boolean).join(' · '))}</p>` : '';
+    return `<div class="${k}-item">${tag}<h3>${esc(title)}</h3><p>${esc(String(text).slice(0, 130))}</p>${meta}</div>`;
+  }).join('');
+}
+
 function renderSection(key, cfg, dict, profile, ctx) {
   const k = profile.components.classPrefix;
   const c = cfg.contact || {};
@@ -173,32 +205,64 @@ function renderSection(key, cfg, dict, profile, ctx) {
     const heroSub = ctx.page?.meta_description || cfg.heroSubtitle || cfg.tagline || '';
     const isCenter = profile.skeleton === 'minimal' || profile.skeleton === 'magazine';
     const align = isCenter ? 'text-align:center;margin:0 auto' : '';
-    return `<section class="${k}-hero"><div class="${k}-wrap" style="${align}"><div class="${k}-eyebrow">${esc(dict.heroBadge)}</div><h1>${esc(heroTitle)}</h1><p>${esc(heroSub)}</p><p style="margin-top:20px"><a class="${k}-cta" href="#contact">${esc(dict.getQuote)}</a></p></div></section>`;
+    const primary = cfg.heroPrimary?.label || cfg.cta?.primary || dict.getQuote;
+    const primaryHref = cfg.heroPrimary?.href || '#contact';
+    const secondary = cfg.heroSecondary?.label || dict.getCatalog;
+    const secondaryHref = cfg.heroSecondary?.href || '#products';
+    const points = (cfg.heroPoints || []).slice(0, 3).map((p) => `<span>&#10003; ${esc(p)}</span>`).join('');
+    const certs = (cfg.certs || []).slice(0, 4).map((x) => `<span>${esc(x)}</span>`).join('');
+    return `<section class="${k}-hero"><div class="${k}-wrap" style="${align}">
+<div class="${k}-eyebrow">${esc(cfg.heroBadge || dict.heroBadge)}</div><h1>${esc(heroTitle)}</h1><p>${esc(heroSub)}</p>
+<div class="${k}-act"><a class="${k}-cta" href="${esc(primaryHref)}">${esc(primary)}</a><a class="${k}-btn2" href="${esc(secondaryHref)}">${esc(secondary)}</a></div>
+${points ? `<div class="${k}-pts" style="${isCenter ? 'justify-content:center' : ''}">${points}</div>` : ''}
+${certs ? `<div class="${k}-certs" style="${isCenter ? 'justify-content:center' : ''}">${certs}</div>` : ''}
+</div></section>`;
   }
   if (key === 'stats') {
-    return `<section class="${k}-sec" id="stats"><div class="${k}-wrap ${k}-grid">${(cfg.stats || []).slice(0, 4).map((s) => `<div class="${k}-item"><strong style="font-size:1.5rem;color:var(--${k}-pri)">${esc(s.value)}</strong><div class="${k}-muted">${esc(s.label)}</div></div>`).join('')}</div></section>`;
+    const items = (cfg.stats || []).slice(0, 4).map((s) => `<div class="${k}-item"><strong style="font-size:1.5rem;color:var(--${k}-pri)">${esc(s.value)}</strong><div class="${k}-muted">${esc(s.label)}</div></div>`).join('');
+    return items ? `<section class="${k}-sec" id="stats"><div class="${k}-wrap ${k}-grid">${items}</div></section>` : '';
+  }
+  if (key === 'concerns') {
+    const cards = cardsHtml(cfg.concerns, k, 3);
+    return cards ? `<section class="${k}-sec" id="concerns"><div class="${k}-wrap"><div class="${k}-eyebrow">${esc(dict.concerns)}</div><div class="${k}-grid">${cards}</div></div></section>` : '';
   }
   if (key === 'products') {
-    const source = (ctx.siteProducts && ctx.siteProducts.length) ? ctx.siteProducts : (ctx.relatedProducts || cfg.products || []);
-    const cards = source.slice(0, 6).map((p, idx) => {
+    const source = (ctx.siteProducts?.length ? ctx.siteProducts : (ctx.relatedProducts?.length ? ctx.relatedProducts : cfg.products)) || [];
+    if (!source.length) return '';
+    const cards = source.slice(0, 3).map((p, idx) => {
       const img = ctx.productImageMap?.get(p.id)?.[0];
       const imgHtml = img
         ? `<img src="/${esc(img.rel_path)}" width="${Number(img.width) || 800}" height="${Number(img.height) || 800}" alt="${esc(img.alt || p.title)}" loading="${idx === 0 ? 'eager' : 'lazy'}"${idx === 0 ? ' fetchpriority="high"' : ''} style="width:100%;height:auto;aspect-ratio:${Number(img.width) || 800}/${Number(img.height) || 800};object-fit:cover;border-radius:var(--${k}-rad);margin-bottom:10px">`
         : '';
-      const desc = String(p.desc || p.description || p.summary || '').slice(0, 110);
-      const link = p.path ? `<p style="margin-top:8px"><a href="${esc(pagePathHref(p.path))}" style="font-weight:650;color:var(--${k}-pri)">${esc(dict.viewMore)} &rarr;</a></p>` : '';
-      return `<div class="${k}-item">${imgHtml}<h3>${esc(p.name || p.title || p.sku)}</h3><p>${esc(desc)}</p>${link}</div>`;
+      const desc = String(p.desc || p.description || p.summary || '').slice(0, 100);
+      const tag = p.badge || p.cert ? `<div class="${k}-tag">${esc(p.badge || p.cert)}</div>` : '';
+      const meta = p.spec || p.moq ? `<p class="${k}-muted" style="font-size:.82rem;margin-top:6px">${esc([p.spec, p.moq].filter(Boolean).join(' · '))}</p>` : '';
+      const cta = `<p style="margin-top:8px"><a href="${esc(p.href || '#contact')}" style="font-weight:650;color:var(--${k}-pri)">${esc(p.href ? dict.viewMore : dict.getQuote)} &rarr;</a></p>`;
+      return `<div class="${k}-item">${imgHtml}${tag}<h3>${esc(p.name || p.title || p.sku)}</h3><p>${esc(desc)}</p>${meta}${cta}</div>`;
     }).join('');
-    return `<section class="${k}-sec" id="products"><div class="${k}-wrap"><h2>${esc(dict.products)}</h2><div class="${k}-grid">${cards}</div></div></section>`;
+    return `<section class="${k}-sec" id="products"><div class="${k}-wrap"><div class="${k}-eyebrow">${esc(dict.products)}</div><div class="${k}-grid">${cards}</div></div></section>`;
+  }
+  if (key === 'useCases') {
+    const cards = cardsHtml(cfg.useCases, k, 3);
+    return cards ? `<section class="${k}-sec" id="use-cases"><div class="${k}-wrap"><div class="${k}-eyebrow">${esc(dict.useCases)}</div><div class="${k}-grid">${cards}</div></div></section>` : '';
+  }
+  if (key === 'proof') {
+    const cards = cardsHtml(cfg.proof, k, 2);
+    return cards ? `<section class="${k}-sec" id="proof"><div class="${k}-wrap"><div class="${k}-eyebrow">${esc(dict.proof)}</div><div class="${k}-grid">${cards}</div></div></section>` : '';
+  }
+  if (key === 'faq') {
+    const faqs = (cfg.faq || []).slice(0, 2).map((f) => `<details><summary>${esc(f.q)}</summary><p>${esc(f.a)}</p></details>`).join('');
+    return faqs ? `<section class="${k}-sec" id="faq"><div class="${k}-wrap"><div class="${k}-eyebrow">${esc(dict.faq)}</div><div class="${k}-faq">${faqs}</div></div></section>` : '';
   }
   if (key === 'features') {
-    return `<section class="${k}-sec" id="features"><div class="${k}-wrap"><h2>${esc(dict.features)}</h2><div class="${k}-grid">${(cfg.features || []).slice(0, 6).map((f) => `<div class="${k}-item">${esc(f)}</div>`).join('')}</div></div></section>`;
+    const items = (cfg.features || []).slice(0, 6).map((f) => `<div class="${k}-item">${esc(f)}</div>`).join('');
+    return items ? `<section class="${k}-sec" id="features"><div class="${k}-wrap"><div class="${k}-eyebrow">${esc(dict.features)}</div><div class="${k}-grid">${items}</div></div></section>` : '';
   }
   if (key === 'about') {
-    return `<section class="${k}-sec" id="about"><div class="${k}-wrap ${k}-article"><h2>${esc(dict.about)}</h2><p class="${k}-muted">${esc(cfg.about || cfg.tagline || '')}</p></div></section>`;
+    return cfg.about || cfg.tagline ? `<section class="${k}-sec" id="about"><div class="${k}-wrap ${k}-article"><div class="${k}-eyebrow">${esc(dict.about)}</div><p class="${k}-muted">${esc(cfg.about || cfg.tagline)}</p></div></section>` : '';
   }
   if (key === 'contact') {
-    return `<section class="${k}-sec" id="contact"><div class="${k}-wrap"><h2>${esc(dict.inquiryTitle)}</h2><p class="${k}-muted">${esc(dict.inquiryDesc)}</p>${renderForm(cfg, dict, profile, ctx.pagePath, ctx.leadEndpoint)}</div></section>`;
+    return `<section class="${k}-sec" id="contact"><div class="${k}-wrap"><div class="${k}-eyebrow">${esc(dict.contact)}</div><h2>${esc(cfg.cta?.title || dict.inquiryTitle)}</h2><p class="${k}-muted" style="margin:8px 0 16px">${esc(cfg.cta?.desc || dict.inquiryDesc)} · ${esc(c.responseTime || dict.replyIn)}</p>${renderForm(cfg, dict, profile, ctx.pagePath, ctx.leadEndpoint)}</div></section>`;
   }
   return '';
 }

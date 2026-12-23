@@ -32,7 +32,7 @@
   <rect x="48" y="270" width="385" height="36" rx="7" fill="#f0fdfa" stroke="#5eead4"/>
   <text x="240" y="293" text-anchor="middle" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12" font-weight="600" fill="#115e59">E-E-A-T Evidence + Fact Checking</text>
   <rect x="445" y="270" width="405" height="36" rx="7" fill="#f0fdfa" stroke="#5eead4"/>
-  <text x="647" y="293" text-anchor="middle" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12" font-weight="600" fill="#115e59">Gates: 8KB home · 0 JS · similarity · locale · facts</text>
+  <text x="647" y="293" text-anchor="middle" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12" font-weight="600" fill="#115e59">Gates: 13KB home · 0 JS · similarity · locale · facts</text>
 
   <path d="M450 320 L450 342" stroke="#64748b" stroke-width="1.6" fill="none" marker-end="url(#arrow)"/>
 

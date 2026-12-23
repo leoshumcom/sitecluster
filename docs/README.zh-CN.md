@@ -31,7 +31,7 @@ CLUSTER_MASTER_KEY=<64位hex> npm start   # 用外部主密钥替代 data/.maste
 | 自动负载分配 | 新增站点按「页面数 + 站点数 × 50」分配给负载最低且未超配额的活跃账户，也可手动指定 |
 | 内容工厂 | 种子行业/产品 → AI 自主扩词 → 关键词簇 → 站点地图与页面大纲 → 逐页初稿 → 双层相似度与质量质检 → 审核 → 发布；模型可配置自动路由，未填 Key 时走本地确定性引擎 |
 | 单站独立外观 | 6 套不同 DOM 骨架、独立类名前缀、配色/字体/导航层级/组件顺序/URL 形态/Schema 类型；生成物无平台注释与统一 meta generator；可一键重建 |
-| 性能门禁 | 首页 HTML < 8KB、内容页 < 24KB、关键 CSS 内联 < 4KB、0 JS、0 外部阻塞请求；不达标直接打回，不允许部署 |
+| 性能门禁 | 首页 HTML < 13KB、内容页 < 24KB、关键 CSS 内联 < 4KB、0 JS、0 外部阻塞请求；不达标直接打回，不允许部署 |
 | 模板化建站 | 4 套 B2B 行业模板（精密制造、企业 SaaS、供应链批发、跨境物流），生成响应式多页静态站、独立 meta/JSON-LD、内链图、分片 sitemap、robots.txt、安全响应头 |
 | GSC 效果闭环 | 支持 OAuth 自动拉取与 CSV/JSON 导入，按关键词簇聚合曝光/点击/CTR/排名，产出「改标题 / 扩词 / 重建 / 加内链」优化动作，并追踪单站曝光与点击目标进度 |
 | 增量部署 | 按 BLAKE3 资产清单差量对比，只上传新增/变化文件，未变化资产直接复用（1000+ 页站点更新不再全量重传）；支持强制全量 |
@@ -63,7 +63,7 @@ Token 最小权限（Dashboard → My Profile → API Tokens → Create Custom T
 ```
 站点配置 + 已审核页面 + design profile
                 →  多页静态站 (index.html + 各页 HTML + 分片 sitemap + robots.txt)
-                →  性能门禁与双层相似度校验（首页 <8KB / 关键 CSS <4KB / 0 JS）
+                →  性能门禁与双层相似度校验（首页 <13KB / 关键 CSS <4KB / 0 JS）
                 →  对比 asset_manifests 上次清单，计算 BLAKE3 差量（仅变更 key 需上传）
                 →  GET  /accounts/{id}/pages/projects/{name}/upload-token
                 →  POST /pages/assets/upload  (仅上传新增/变更资产，BLAKE3 前32位作为 key)
@@ -126,7 +126,7 @@ cat /opt/site-cluster/.env   # 查看并修改管理员密码
 - **AI 模型可配置路由**：「AI 模型」内置 DeepSeek / 通义 / 豆包 / OpenAI / Claude 预设，填入任意 Key 即启用真实生成；支持按扩词、大纲、初稿、质检分别指派模型。API Key 用 AES-256-GCM 加密，接口只返回掩码。未配置 Key 时自动回退本地确定性引擎，全流程可离线跑通。
 - **内容工作流**：`planned → review → approved → published`，质检不通过进 `failed`；支持单页或批量通过/驳回，「发布上线并部署」自动入队部署。所有重任务走持久化队列，刷新或重启不丢。
 - **双层相似度**：跨站比对整页 SimHash + DOM 结构指纹 + 类名结构 + 正文 5-gram，防止批量站群一眼被识别；站内比对正文区 SimHash + 正文结构 + 5-gram，防止 1000+ 页之间 boilerplate 重复。阈值可在 `similarity.js` 调整。
-- **性能硬门禁**：首页 < 8192 B、内容页 < 24576 B、内联关键 CSS < 4096 B、0 JS、0 外部阻塞资源；部署前校验，不达标任务失败并写明原因。
+- **性能硬门禁**：首页 < 13312 B、内容页 < 24576 B、内联关键 CSS < 4096 B、0 JS、0 外部阻塞资源；部署前校验，不达标任务失败并写明原因。
 - **GSC 闭环**：支持 CSV/JSON 导入 GSC 页面级数据，按关键词簇聚合，自动诊断「有曝光无点击 → 改标题」「有排名无曝光 → 扩词」「零收录 → 重建」「高表现 → 加内链」。
 
 ## 批次 3 新增能力
@@ -149,7 +149,7 @@ cat /opt/site-cluster/.env   # 查看并修改管理员密码
 - **通用产品采集（无需 Token）**：「产品与图片」视图填入任意自有产品站公开入口 URL（Shopify / 阿里国际站 / WordPress / 自建站均可），`server/crawler.js` 遵守 `robots.txt` 与域名限频，BFS 发现站内产品页，优先解析 JSON-LD Product / ItemList，再回退 Open Graph 与 HTML 参数表，抽取 SKU、名称、描述、规格、价格、应用场景与图片地址；同 SKU 自动合并去重，统一单位（inch→mm、lb→kg）。反爬严格的站点用 CSV 导入兜底（支持中英文列名）。
 - **产品主数据与站点映射**：`products` / `product_site_map` 表 + 自动映射（按站点顺序轮换 `compliance / application / supply / engineering / total_cost` 五种事实切面），把映射关键词一键部署进 `keyword_clusters`；配置 AI Key 后可调用 `chat` 做语义清洗与关键词扩充，未配置时走本地确定性引擎。
 - **每站确定性图片配方**：`image_recipes` 为每个站点绑定一套独立配方（背景色、画布比例、填充方式、构图偏移、缩放、色调、WebP 质量、最大宽度），`server/image-recipes.js` 基于 `sharp` 批量渲染，支持在 `watermark_box_json` 配置自有图片固定位置旧 logo/水印的覆盖区域。配方差异与 pHash 跨站碰撞报告在控制台可见。
-- **生成器与差量部署接入**：首页产品卡与产品详情页自动渲染该站的 WebP 变体（写死 width/height 防 CLS、首图 `fetchpriority="high"`、其余 `loading="lazy"`）、规格表、应用场景与 Product JSON-LD `additionalProperty`；图片进入 `asset_manifests` 的 BLAKE3 差量上传，只重传变化的站点资产。仍通过 0 JS、首页 8192 B / CSS 4096 B 性能门禁。
+- **生成器与差量部署接入**：首页产品卡与产品详情页自动渲染该站的 WebP 变体（写死 width/height 防 CLS、首图 `fetchpriority="high"`、其余 `loading="lazy"`）、规格表、应用场景与 Product JSON-LD `additionalProperty`；图片进入 `asset_manifests` 的 BLAKE3 差量上传，只重传变化的站点资产。仍通过 0 JS、首页 13312 B / CSS 4096 B 性能门禁。
 - **依赖变化**：批次 5 起引入唯一原生依赖 `sharp`（`npm install`）；其余仍为零第三方依赖。
 
 ## 批次 6 新增能力：一站一语种
@@ -157,7 +157,7 @@ cat /opt/site-cluster/.env   # 查看并修改管理员密码
 - **建站时必选并锁定语种**：`sites.lang` 为一级字段，可选且仅可选英语、西班牙语、法语、阿拉伯语、俄语、葡萄牙语、德语、日语、印地语、韩语（`GET /api/i18n/languages`）。创建后不可通过 `PATCH /api/sites/:id` 或 `config.lang` 修改；换语种需新建站点并重建内容。
 - **全链路语种跟随**：`server/i18n.js` 提供 10 语种 UI 词典（导航、表单、FAQ 标题、规格/应用、感谢页）、本地关键词模板、大纲标题与 FAQ 答案模板、非英语中性模板文案兜底。生成器输出 `<html lang>`、`dir`（阿拉伯语 RTL）、`og:locale`；扩词、大纲、AI 初稿、表单感谢页全部跟随站点语种。数值、SKU、标准号、认证编号不翻译。
 - **语种一致性门禁**：`draftPage` 渲染后对 `<article>` 正文跑语种检测，英文占位混入非英语站直接判 `failed`；无 AI Key 时非英语站禁止建站与生成正文（本地引擎仅支持英语与历史中文站），避免静默产出跨语种空壳。
-- **性能门禁不变**：10 语种 × 6 套 DOM 骨架共 60 组组合全部通过首页 8192 B、CSS 4096 B、0 JS 门禁。
+- **性能门禁不变**：10 语种 × 6 套 DOM 骨架共 60 组组合全部通过首页 13312 B、CSS 4096 B、0 JS 门禁。
 
 ## 批次 7 新增能力：E-E-A-T 证据层、事实核验与图片场景/角度变体
 

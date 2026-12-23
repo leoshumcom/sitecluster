@@ -36,7 +36,7 @@ test('独立设计骨架：六套产出互不相同且无平台标记', () => {
     const html = files.find((f) => f.path === 'index.html').content;
     outputs.add(html);
     assert.doesNotMatch(html, /SiteCluster|generator|Built with/i);
-    assert.ok(Buffer.byteLength(html) < 8192);
+    assert.ok(Buffer.byteLength(html) < 13312);
     assert.ok(Buffer.byteLength(renderProfileCss(p)) < 4096);
   }
   assert.equal(outputs.size, 6);
@@ -83,7 +83,7 @@ test('内容管线：扩词 → 站点地图 → 初稿 → 审核 → 多页生
   const out = generateSiteFiles({}, {}, site, { pages: approved });
   assert.equal(out.audit.pass, true);
   assert.equal(out.audit.jsBytes, 0);
-  assert.ok(out.audit.homeBytes < 8192);
+  assert.ok(out.audit.homeBytes < 13312);
   assert.ok(out.audit.cssBytes < 4096);
   assert.ok(out.files.some((f) => f.path === 'sitemap.xml'));
   assert.ok(out.files.some((f) => f.path === 'sitemap-1.xml'));
@@ -99,9 +99,9 @@ test('内容管线：扩词 → 站点地图 → 初稿 → 审核 → 多页生
 test('性能门禁能拦截超限 HTML 与外部 JS', () => {
   cleanDb();
   const p = generateProfile(get('SELECT * FROM sites WHERE id=?', ['site_t']));
-  const bad = auditFiles([{ path: 'index.html', content: 'x'.repeat(9000) }, { path: 'app.js', content: 'alert(1)' }], [{ path: '/', bytes: 9000 }], p);
+  const bad = auditFiles([{ path: 'index.html', content: 'x'.repeat(14000) }, { path: 'app.js', content: 'alert(1)' }], [{ path: '/', bytes: 14000 }], p);
   assert.equal(bad.pass, false);
-  assert.ok(bad.violations.some((v) => v.includes('8192')));
+  assert.ok(bad.violations.some((v) => v.includes('13312')));
   assert.ok(bad.violations.some((v) => v.includes('JS')));
 });
 

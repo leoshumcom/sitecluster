@@ -180,9 +180,24 @@ const EVIDENCE_DICT = {
   ko: { evidence: '근거 자료', factory: '공장 및 생산 능력', quality: '품질 관리', certifications: '인증', cases: '적용 사례', authors: '팀 및 저자', legalName: '법인명', registration: '등록번호', facts: '검증된 사실', issuer: '발급 기관', plant: '공장 주소' },
   zh: { evidence: '资质与证据', factory: '工厂与产能', quality: '质量控制', certifications: '认证与合规', cases: '客户案例', authors: '团队与作者', legalName: '公司主体', registration: '注册号', facts: '可核验事实', issuer: '颁发机构', plant: '工厂地址' }
 };
+// 营销区块固定 UI 文案（10 语种 + zh），模板行业内容由模板自身提供
+const MARKETING_DICT = {
+  en: { concerns: 'What Buyers Check', useCases: 'Where It Is Used', proof: 'Proof & Delivery Assurance', certs: 'Certifications', getCatalog: 'View Specifications', requestSample: 'Request Free Sample', replyIn: 'Reply within 24 hours' },
+  es: { concerns: 'Qué Verifica el Comprador', useCases: 'Dónde Se Utiliza', proof: 'Garantía y Entrega', certs: 'Certificaciones', getCatalog: 'Ver Especificaciones', requestSample: 'Solicitar Muestra', replyIn: 'Respuesta en 24 horas' },
+  fr: { concerns: 'Critères d’Achat', useCases: 'Domaines d’Utilisation', proof: 'Preuves et Livraison', certs: 'Certifications', getCatalog: 'Voir les Spécifications', requestSample: 'Demander un Échantillon', replyIn: 'Réponse sous 24 h' },
+  ar: { concerns: 'ما يتحقق منه المشتري', useCases: 'مجالات الاستخدام', proof: 'الإثباتات وضمان التسليم', certs: 'الشهادات', getCatalog: 'عرض المواصفات', requestSample: 'طلب عينة مجانية', replyIn: 'الرد خلال 24 ساعة' },
+  ru: { concerns: 'Что Проверяет Покупатель', useCases: 'Сферы Применения', proof: 'Доказательства и Поставка', certs: 'Сертификация', getCatalog: 'Смотреть Характеристики', requestSample: 'Запросить Образец', replyIn: 'Ответ в течение 24 часов' },
+  pt: { concerns: 'O Que o Comprador Verifica', useCases: 'Onde É Utilizado', proof: 'Comprovação e Entrega', certs: 'Certificações', getCatalog: 'Ver Especificações', requestSample: 'Solicitar Amostra', replyIn: 'Resposta em 24 horas' },
+  de: { concerns: 'Worauf Einkäufer Achten', useCases: 'Einsatzbereiche', proof: 'Nachweise & Lieferung', certs: 'Zertifizierungen', getCatalog: 'Spezifikationen Ansehen', requestSample: 'Muster Anfordern', replyIn: 'Antwort innerhalb von 24 Std.' },
+  ja: { concerns: '購入者が確認する点', useCases: '使用現場', proof: '実績と納品保証', certs: '認証・規格', getCatalog: '仕様を見る', requestSample: 'サンプルを依頼', replyIn: '24時間以内に返信' },
+  hi: { concerns: 'खरीदार क्या जाँचते हैं', useCases: 'उपयोग के क्षेत्र', proof: 'प्रमाण और डिलीवरी', certs: 'प्रमाणपत्र', getCatalog: 'विनिर्देश देखें', requestSample: 'नमूना माँगें', replyIn: '24 घंटे में उत्तर' },
+  ko: { concerns: '구매자가 확인하는 항목', useCases: '사용 분야', proof: '검증 및 납품 보장', certs: '인증', getCatalog: '사양 보기', requestSample: '샘플 요청', replyIn: '24시간 이내 회신' },
+  zh: { concerns: '采购方重点关注', useCases: '典型使用场景', proof: '资质与交付保障', certs: '认证与合规', getCatalog: '查看规格参数', requestSample: '申请样品', replyIn: '24 小时内回复' }
+};
+
 function dictFor(code) {
   const base = DICTIONARIES[code] || DICTIONARIES.en;
-  return { ...base, ...(EVIDENCE_DICT[code] || EVIDENCE_DICT.en) };
+  return { ...base, ...(EVIDENCE_DICT[code] || EVIDENCE_DICT.en), ...(MARKETING_DICT[code] || MARKETING_DICT.en) };
 }
 
 const REGIONS_EN = ['Germany', 'United States', 'United Kingdom', 'Netherlands', 'Australia', 'Canada', 'France', 'Japan', 'Singapore', 'UAE', 'Italy', 'Sweden'];

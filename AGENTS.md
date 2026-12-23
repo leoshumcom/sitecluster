@@ -14,7 +14,7 @@
 | 领域 | 硬约束 | 代码位置 |
 |---|---|---|
 | 负载分配 | `load_score = page_count + site_count * 50` | `server/deployer.js` |
-| 首页预算 | HTML <= 8192 B，CSS <= 4096 B，内容页 <= 24576 B，0 JS，0 外部阻塞请求 | `server/site-generator.js` (`auditFiles`) |
+| 首页预算 | HTML <= 13312 B，CSS <= 4096 B，内容页 <= 24576 B，0 JS，0 外部阻塞请求 | `server/site-generator.js` (`auditFiles`) |
 | 站点差异化 | 6 套 DOM 骨架、per-site class/CSS 变量前缀、双层相似度：跨站 <= 0.72，站内 `<article>` 正文 < 0.80 | `server/design.js`, `server/similarity.js` |
 | 语种 | 10 语种固定集合；建站时选定、创建后锁定；阿语 RTL；无 AI Key 时非英语正文判 failed | `server/i18n.js`, `server/content-pipeline.js`, `server/api.js` |
 | 产品主数据 | 同 SKU 参数全局唯一，不得编两套；差异化只允许事实切面、独立证据页、内链上下文、每站图片配方 | `server/products.js`, `server/site-generator.js` |

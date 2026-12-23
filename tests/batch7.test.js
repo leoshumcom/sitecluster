@@ -130,7 +130,7 @@ test('E-E-A-T：独立主体、五类证据页、入口链接、sitemap 与性�
     }
   }
   assert.equal(fail, 0, `60 组语种骨架存在 ${fail} 组性能门禁失败`);
-  assert.ok(maxBytes <= 8192, `最大首页 ${maxBytes} B 超预算`);
+  assert.ok(maxBytes <= 13312, `最大首页 ${maxBytes} B 超预算`);
 });
 
 test('事实核验：密度、编造标准号/证书号/规格数值硬拦截与本地初稿注入', async () => {

@@ -145,7 +145,7 @@ test('静态站生成：表单直连接收端、蜜罐字段与首页性能预�
   assert.ok(home.content.includes('name="page_path" value="/"'));
   assert.ok(home.content.includes('name="phone"'));
   assert.equal(out.audit.pass, true, out.audit.violations.join('; '));
-  assert.ok(out.audit.homeBytes <= 8192);
+  assert.ok(out.audit.homeBytes <= 13312);
   setSetting('lead_endpoint', '');
 });
 

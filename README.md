@@ -49,7 +49,7 @@ npm run verify # merge gate: invariants + full test suite
 
 | Asset | Budget |
 |---|---|
-| Home page HTML | <= 8192 bytes |
+| Home page HTML | <= 13312 bytes |
 | CSS | <= 4096 bytes |
 | Content page HTML | <= 24576 bytes |
 | External scripts / blocking resources | 0 |
