@@ -1,0 +1,25 @@
+[Unit]
+Description=SiteCluster B2B Site Network Console
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/site-cluster
+Environment=NODE_ENV=production
+Environment=HOST=127.0.0.1
+Environment=PORT=8787
+# 生产环境建议在 /opt/site-cluster/.env 中设置以下变量，并在本文件用 EnvironmentFile 引入：
+# CLUSTER_ADMIN_PASSWORD=强密码
+# CLUSTER_SESSION_SECRET=随机长字符串
+# CLUSTER_MASTER_KEY=64位hex
+# CLUSTER_WORKERS=3
+EnvironmentFile=-/opt/site-cluster/.env
+ExecStart=/usr/bin/node --no-warnings=ExperimentalWarning /opt/site-cluster/server/index.js
+Restart=always
+RestartSec=3
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SiteCluster · B端站群统一管理系统</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="login-screen" id="loginScreen" hidden>
+    <div class="login-card">
+      <div class="logo-mark" style="width:44px;height:44px;font-size:15px;margin:0 auto 16px">SC</div>
+      <h2>SiteCluster</h2>
+      <p class="hint" style="margin-bottom:22px">B端站群统一管理系统 · 管理员登录</p>
+      <form id="loginForm" class="form-grid">
+        <div class="field"><label>管理员密码</label><input class="input" type="password" id="loginPassword" required autofocus placeholder="输入管理员密码"></div>
+        <div class="err-line" id="loginError" hidden></div>
+        <button class="btn btn-primary" type="submit">登录</button>
+      </form>
+    </div>
+  </div>
+  <div class="app" id="appShell" hidden>
+    <aside class="sidebar">
+      <div class="logo">
+        <div class="logo-mark">SC</div>
+        <div><strong>SiteCluster</strong><small>B端站群控制台</small></div>
+      </div>
+      <nav class="nav" id="nav">
+        <button data-view="overview" class="active"><span class="ico">◫</span>总览</button>
+        <button data-view="accounts"><span class="ico">◈</span>Cloudflare 账户</button>
+        <button data-view="sites"><span class="ico">▤</span>站点管理</button>
+        <button data-view="domain"><span class="ico">◎</span>域名接入</button>
+        <button data-view="content"><span class="ico">✎</span>内容工厂</button>
+        <button data-view="evidence"><span class="ico">❖</span>E-E-A-T 证据</button>
+        <button data-view="products"><span class="ico">▣</span>产品与图片</button>
+        <button data-view="design"><span class="ico">◈</span>设计指纹</button>
+        <button data-view="gsc"><span class="ico">◔</span>GSC 效果</button>
+        <button data-view="leads"><span class="ico">✉</span>线索收件箱</button>
+        <button data-view="ai"><span class="ico">✦</span>AI 模型</button>
+        <button data-view="tasks"><span class="ico">⟳</span>任务队列</button>
+        <button data-view="ops"><span class="ico">◷</span>定时巡检</button>
+        <button data-view="deployments"><span class="ico">↗</span>部署记录</button>
+        <button data-view="logs"><span class="ico">≡</span>操作日志</button>
+        <button data-view="templates"><span class="ico">▦</span>站点模板</button>
+        <button data-view="settings"><span class="ico">⚙</span>系统设置</button>
+      </nav>
+      <div class="sidebar-foot">
+        <div class="mode-pill" id="modePill">演示模式</div>
+        <small>多账户隔离 · 自动分配 · 批量发布</small>
+        <button class="btn btn-xs" data-act="logout" style="width:fit-content">退出登录</button>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div>
+          <h1 id="pageTitle">总览</h1>
+          <p id="pageSubtitle">多域名、多 Cloudflare 账户的统一调度与发布状态</p>
+        </div>
+        <div class="top-actions" id="topActions"></div>
+      </header>
+
+      <div class="content" id="content"><div class="loading">加载中...</div></div>
+    </main>
+  </div>
+
+  <div class="modal-backdrop" id="modalBackdrop" hidden>
+    <div class="modal" id="modal"></div>
+  </div>
+  <div class="toast-wrap" id="toastWrap"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

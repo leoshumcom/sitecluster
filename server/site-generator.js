@@ -1,0 +1,476 @@
+'use strict';
+
+const { guessContentType } = require('./cloudflare');
+const { getActiveProfile, ensureProfile, renderProfileCss } = require('./design');
+const i18n = require('./i18n');
+
+const HOME_HTML_BUDGET = 8192;
+const DETAIL_HTML_BUDGET = 24576;
+const CSS_BUDGET = 4096;
+
+function parseContent(value) {
+  if (!value) return {};
+  if (typeof value === 'object') return value;
+  try { return JSON.parse(value); } catch { return {}; }
+}
+
+function esc(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function mergeConfig(templateConfig = {}, siteConfig = {}, site = {}) {
+  const cfg = {
+    ...templateConfig,
+    ...siteConfig,
+    contact: { ...(templateConfig.contact || {}), ...(siteConfig.contact || {}) },
+    seo: {
+      ...(templateConfig.seo || {}),
+      ...(siteConfig.seo || {}),
+      title: siteConfig.seo?.title || templateConfig.seo?.title || site.name
+    }
+  };
+  cfg.brand = cfg.brand || site.name;
+  cfg.domain = site.domain;
+  const rawLang = site.lang || siteConfig.lang || templateConfig.lang;
+  cfg.langCode = i18n.normalizeLang(rawLang) || i18n.legacyLang(rawLang) || 'en';
+  const info = i18n.langInfo(cfg.langCode);
+  cfg.lang = info.htmlLang;
+  cfg.ogLocale = info.ogLocale;
+  cfg.dir = info.dir;
+  if (cfg.langCode !== 'en' && cfg.langCode !== 'zh') {
+    const copy = i18n.localizedTemplateCopy(cfg.langCode);
+    if (copy) {
+      cfg.tagline = siteConfig.tagline || copy.tagline;
+      cfg.heroTitle = siteConfig.heroTitle || copy.heroTitle;
+      cfg.heroSubtitle = siteConfig.heroSubtitle || copy.heroSubtitle;
+      cfg.about = siteConfig.about || copy.about;
+      cfg.features = siteConfig.features || copy.features;
+      cfg.stats = siteConfig.stats || copy.stats;
+      cfg.seo = {
+        ...cfg.seo,
+        title: siteConfig.seo?.title || copy.seoTitle,
+        description: siteConfig.seo?.description || copy.seoDescription
+      };
+      if (!siteConfig.products) {
+        const d = i18n.dictFor(cfg.langCode);
+        cfg.products = [
+          { name: d.products, desc: '' },
+          { name: d.features, desc: '' },
+          { name: d.contact, desc: '' }
+        ];
+      }
+    }
+  }
+  return cfg;
+}
+
+function L(cfg) {
+  return i18n.dictFor(cfg.langCode || i18n.legacyLang(cfg.lang) || 'en');
+}
+
+function pagePathHref(path) {
+  const p = String(path || '/').replace(/\\/g, '/');
+  return p.startsWith('/') ? p : '/' + p;
+}
+
+function renderNav(profile, cfg, dict, k) {
+  const c = profile.components || {};
+  const links = (c.navItems || ['products', 'about', 'contact']).map((key) => {
+    const label = dict[key] || key;
+    const href = key === 'products' ? '#products' : key === 'about' ? '#about' : '#contact';
+    return `<a href="${href}">${esc(label)}</a>`;
+  }).join('');
+  const brand = `<a class="${k}-brand" href="/">${esc(cfg.brand)}</a>`;
+  const cta = `<a class="${k}-cta" href="#contact">${esc(dict.getQuote)}</a>`;
+  if (c.nav === 'sidebar') {
+    return `<aside class="${k}-side"><div class="${k}-wrap">${brand}<nav class="${k}-sidelinks">${links}${cta}</nav></div></aside>`;
+  }
+  if (c.nav === 'masthead') {
+    return `<header class="${k}-top"><div class="${k}-wrap" style="text-align:center;padding:16px 0">${brand}<div class="${k}-eyebrow" style="margin:8px 0 0">${esc(cfg.tagline || '')}</div></div></header><nav class="${k}-top" style="padding:10px 0"><div class="${k}-nav" style="min-height:0;justify-content:center">${links}</div></nav>`;
+  }
+  if (c.nav === 'centered') {
+    return `<header class="${k}-top"><div class="${k}-wrap ${k}-nav" style="justify-content:center">${brand}${links}</div></header>`;
+  }
+  if (c.nav === 'utility-topbar') {
+    return `<div class="${k}-top" style="background:var(--${k}-ink);color:#fff;font-size:.78rem;padding:6px 0"><div class="${k}-wrap" style="display:flex;justify-content:space-between">${esc(cfg.contact?.email || '')}<span>${esc(dict.heroBadge)}</span></div></div><header class="${k}-top"><div class="${k}-wrap ${k}-nav">${brand}<nav class="${k}-links">${links}</nav>${cta}</div></header>`;
+  }
+  if (c.nav === 'floating') {
+    return `<header class="${k}-top" style="border:0;background:transparent"><div class="${k}-wrap"><div class="${k}-nav" style="background:var(--${k}-bg);border:1px solid var(--${k}-line);border-radius:var(--${k}-rad);padding:8px 16px;margin-top:12px">${brand}<nav class="${k}-links">${links}</nav>${cta}</div></div></header>`;
+  }
+  return `<header class="${k}-top"><div class="${k}-wrap ${k}-nav">${brand}<nav class="${k}-links">${links}</nav>${cta}</div></header>`;
+}
+
+function renderForm(cfg, dict, profile, pagePath, leadEndpoint) {
+  const k = profile.components.classPrefix;
+  const c = cfg.contact || {};
+  const action = leadEndpoint ? esc(leadEndpoint) : `mailto:${esc(c.email || '')}`;
+  const method = leadEndpoint ? 'post' : 'post';
+  const enc = leadEndpoint ? '' : ' enctype="text/plain"';
+  return `<form class="${k}-form" action="${action}" method="${method}"${enc}>
+<input type="hidden" name="domain" value="${esc(cfg.domain)}"><input type="hidden" name="page_path" value="${esc(pagePath)}"><input name="website" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px" aria-hidden="true">
+<input name="company" required placeholder="${esc(dict.company)}"><input name="name" placeholder="${esc(dict.name)}"><input name="email" type="email" required placeholder="${esc(dict.email)}"><input name="phone" placeholder="${esc(dict.phone)}"><textarea name="message" rows="3" placeholder="${esc(dict.requirement)}"></textarea>
+<button class="${k}-cta" type="submit">${esc(dict.submit)}</button></form>`;
+}
+
+function renderFooter(cfg, dict, profile, hasEvidence = false) {
+  const k = profile.components.classPrefix;
+  const right = hasEvidence ? `<a href="/evidence">${esc(dict.evidence)}</a>` : esc(cfg.domain);
+  return `<footer class="${k}-foot"><div class="${k}-wrap" style="display:flex;justify-content:space-between;gap:12px;width:100%;flex-wrap:wrap"><span>&copy; ${new Date().getFullYear()} ${esc(cfg.brand)}. ${esc(dict.rights)}.</span><span>${right}</span></div></footer>`;
+}
+
+function renderEntityBlock(entity, dict, k) {
+  const rows = [
+    [dict.legalName, entity.legal_name],
+    [dict.registration, entity.registration_no],
+    [dict.plant, entity.address],
+    [dict.phone, entity.phone],
+    [dict.email, entity.email],
+    [dict.certifications, Array.isArray(entity.cert_numbers) ? entity.cert_numbers.join(', ') : '']
+  ].filter(([, v]) => v);
+  if (!rows.length) return '';
+  return `<section class="${k}-sec"><div class="${k}-wrap"><h2>${esc(dict.legalName)}</h2><table style="width:100%;border-collapse:collapse">${rows.map(([label, value]) => `<tr><th style="text-align:left;padding:7px;border-bottom:1px solid var(--${k}-line)">${esc(label)}</th><td style="padding:7px;border-bottom:1px solid var(--${k}-line)">${esc(value)}</td></tr>`).join('')}</table></div></section>`;
+}
+
+function renderEvidencePage(profile, cfg, ctx) {
+  const k = profile.components.classPrefix;
+  const dict = L(cfg);
+  const item = ctx.evidenceItem;
+  const entity = ctx.evidenceBundle?.entity || {};
+  const crumbs = profile.components.showBreadcrumb
+    ? `<nav class="${k}-crumbs"><div class="${k}-wrap"><a href="/">${esc(dict.home)}</a> / <a href="/evidence">${esc(dict.evidence)}</a> / ${esc(item.title)}</div></nav>` : '';
+  const facts = Array.isArray(item.facts) ? item.facts : [];
+  const factsHtml = facts.length
+    ? `<h2>${esc(dict.facts)}</h2><table style="width:100%;border-collapse:collapse;margin:16px 0">${facts.map((f) => `<tr><th style="text-align:left;padding:8px;border-bottom:1px solid var(--${k}-line)">${esc(f.label)}</th><td style="padding:8px;border-bottom:1px solid var(--${k}-line)">${esc(f.value)}</td><td style="padding:8px;border-bottom:1px solid var(--${k}-line);color:var(--${k}-muted)">${esc(f.source || '')}</td></tr>`).join('')}</table>`
+    : '';
+  const bodyHtml = String(item.body || '').split(/\n\s*\n/).filter(Boolean)
+    .map((p) => `<p>${esc(p.trim())}</p>`).join('');
+  const certs = Array.isArray(entity.cert_numbers) ? entity.cert_numbers : [];
+  const certHtml = (item.kind === 'certification' && certs.length)
+    ? `<h2>${esc(dict.certifications)}</h2><ul>${certs.map((c) => `<li>${esc(c)}</li>`).join('')}</ul>` : '';
+  const main = `<article class="${k}-wrap ${k}-article"><div class="${k}-eyebrow">${esc(dict[item.kind] || dict.evidence)}</div><h1>${esc(item.title)}</h1><p class="${k}-muted" style="margin-bottom:20px">${esc(item.summary || '')}</p>${factsHtml}${certHtml}${bodyHtml}</article>${renderEntityBlock(entity, dict, k)}<section class="${k}-sec" id="contact"><div class="${k}-wrap"><h2>${esc(dict.inquiryTitle)}</h2>${renderForm(cfg, dict, profile, ctx.pagePath, ctx.leadEndpoint)}</div></section>`;
+  return `${renderNav(profile, cfg, dict, k)}${crumbs}<main>${main}</main>${renderFooter(cfg, dict, profile, true)}`;
+}
+
+function renderEvidenceIndex(profile, cfg, ctx) {
+  const k = profile.components.classPrefix;
+  const dict = L(cfg);
+  const items = (ctx.evidenceBundle?.items || []).filter((i) => !ctx.indexKind || i.kind === ctx.indexKind);
+  const list = items.map((i) => `<li><a href="${esc(ctx.evidenceLinks?.get(i.id) || '/evidence')}">${esc(dict[i.kind] || dict.evidence)} — ${esc(i.title)}</a></li>`).join('');
+  const main = `<article class="${k}-wrap ${k}-article"><div class="${k}-eyebrow">${esc(dict.evidence)}</div><h1>${esc(dict.evidence)}</h1><ul>${list}</ul></article>${renderEntityBlock(ctx.evidenceBundle?.entity || {}, dict, k)}`;
+  return `${renderNav(profile, cfg, dict, k)}<main>${main}</main>${renderFooter(cfg, dict, profile, true)}`;
+}
+
+function renderSection(key, cfg, dict, profile, ctx) {
+  const k = profile.components.classPrefix;
+  const c = cfg.contact || {};
+  if (key === 'hero') {
+    const heroTitle = ctx.page?.title || cfg.heroTitle || cfg.brand;
+    const heroSub = ctx.page?.meta_description || cfg.heroSubtitle || cfg.tagline || '';
+    const isCenter = profile.skeleton === 'minimal' || profile.skeleton === 'magazine';
+    const align = isCenter ? 'text-align:center;margin:0 auto' : '';
+    return `<section class="${k}-hero"><div class="${k}-wrap" style="${align}"><div class="${k}-eyebrow">${esc(dict.heroBadge)}</div><h1>${esc(heroTitle)}</h1><p>${esc(heroSub)}</p><p style="margin-top:20px"><a class="${k}-cta" href="#contact">${esc(dict.getQuote)}</a></p></div></section>`;
+  }
+  if (key === 'stats') {
+    return `<section class="${k}-sec" id="stats"><div class="${k}-wrap ${k}-grid">${(cfg.stats || []).slice(0, 4).map((s) => `<div class="${k}-item"><strong style="font-size:1.5rem;color:var(--${k}-pri)">${esc(s.value)}</strong><div class="${k}-muted">${esc(s.label)}</div></div>`).join('')}</div></section>`;
+  }
+  if (key === 'products') {
+    const source = (ctx.siteProducts && ctx.siteProducts.length) ? ctx.siteProducts : (ctx.relatedProducts || cfg.products || []);
+    const cards = source.slice(0, 6).map((p, idx) => {
+      const img = ctx.productImageMap?.get(p.id)?.[0];
+      const imgHtml = img
+        ? `<img src="/${esc(img.rel_path)}" width="${Number(img.width) || 800}" height="${Number(img.height) || 800}" alt="${esc(img.alt || p.title)}" loading="${idx === 0 ? 'eager' : 'lazy'}"${idx === 0 ? ' fetchpriority="high"' : ''} style="width:100%;height:auto;aspect-ratio:${Number(img.width) || 800}/${Number(img.height) || 800};object-fit:cover;border-radius:var(--${k}-rad);margin-bottom:10px">`
+        : '';
+      const desc = String(p.desc || p.description || p.summary || '').slice(0, 110);
+      const link = p.path ? `<p style="margin-top:8px"><a href="${esc(pagePathHref(p.path))}" style="font-weight:650;color:var(--${k}-pri)">${esc(dict.viewMore)} &rarr;</a></p>` : '';
+      return `<div class="${k}-item">${imgHtml}<h3>${esc(p.name || p.title || p.sku)}</h3><p>${esc(desc)}</p>${link}</div>`;
+    }).join('');
+    return `<section class="${k}-sec" id="products"><div class="${k}-wrap"><h2>${esc(dict.products)}</h2><div class="${k}-grid">${cards}</div></div></section>`;
+  }
+  if (key === 'features') {
+    return `<section class="${k}-sec" id="features"><div class="${k}-wrap"><h2>${esc(dict.features)}</h2><div class="${k}-grid">${(cfg.features || []).slice(0, 6).map((f) => `<div class="${k}-item">${esc(f)}</div>`).join('')}</div></div></section>`;
+  }
+  if (key === 'about') {
+    return `<section class="${k}-sec" id="about"><div class="${k}-wrap ${k}-article"><h2>${esc(dict.about)}</h2><p class="${k}-muted">${esc(cfg.about || cfg.tagline || '')}</p></div></section>`;
+  }
+  if (key === 'contact') {
+    return `<section class="${k}-sec" id="contact"><div class="${k}-wrap"><h2>${esc(dict.inquiryTitle)}</h2><p class="${k}-muted">${esc(dict.inquiryDesc)}</p>${renderForm(cfg, dict, profile, ctx.pagePath, ctx.leadEndpoint)}</div></section>`;
+  }
+  return '';
+}
+
+function renderHome(profile, cfg, ctx) {
+  const k = profile.components.classPrefix;
+  const dict = L(cfg);
+  const order = profile.components.sectionOrder || ['hero', 'stats', 'products', 'features', 'about', 'contact'];
+  const body = order.map((key) => renderSection(key, cfg, dict, profile, ctx)).join('');
+  return `${renderNav(profile, cfg, dict, k)}<main>${body}</main>${renderFooter(cfg, dict, profile, Boolean(ctx.evidencePaths?.length))}`;
+}
+
+function renderDetailPage(profile, cfg, ctx) {
+  const k = profile.components.classPrefix;
+  const dict = L(cfg);
+  const page = ctx.page || {};
+  const content = parseContent(page.content_json);
+  const blocks = Array.isArray(content.blocks) ? content.blocks : [];
+  const faqs = Array.isArray(content.faqs) ? content.faqs : [];
+  const links = Array.isArray(content.links) ? content.links : [];
+  const crumbs = profile.components.showBreadcrumb
+    ? `<nav class="${k}-crumbs"><div class="${k}-wrap"><a href="/">${esc(dict.home)}</a> / ${esc(page.title || '')}</div></nav>` : '';
+  const paragraphs = blocks.map((b) => typeof b === 'string' ? `<p>${esc(b)}</p>` : `<h2>${esc(b.h || '')}</h2><p>${esc(b.p || '')}</p>`).join('');
+  const product = page.product_id && ctx.productById ? ctx.productById.get(page.product_id) : null;
+  const pimgs = page.product_id && ctx.productImageMap ? (ctx.productImageMap.get(page.product_id) || []) : [];
+  const productHtml = product ? [
+    pimgs.length ? `<div class="${k}-grid" style="margin-bottom:20px">${pimgs.map((img) => `<img src="/${esc(img.rel_path)}" width="${Number(img.width) || 800}" height="${Number(img.height) || 800}" alt="${esc(img.alt || product.title)}" loading="lazy" style="width:100%;height:auto;aspect-ratio:${Number(img.width) || 800}/${Number(img.height) || 800};object-fit:cover;border-radius:var(--${k}-rad)">`).join('')}</div>` : '',
+    product.summary ? `<p>${esc(String(product.summary).slice(0, 900))}</p>` : '',
+    Object.keys(product.specs || {}).length ? `<h2>${esc(dict.specifications)}</h2><table style="width:100%;border-collapse:collapse;margin:16px 0">${Object.entries(product.specs).slice(0, 20).map(([kk, vv]) => `<tr><th style="text-align:left;padding:8px;border-bottom:1px solid var(--${k}-line)">${esc(kk)}</th><td style="padding:8px;border-bottom:1px solid var(--${k}-line)">${esc(vv)}</td></tr>`).join('')}</table>` : '',
+    (product.applications || []).length ? `<h2>${esc(dict.applications)}</h2><ul>${product.applications.slice(0, 8).map((a) => `<li>${esc(a)}</li>`).join('')}</ul>` : ''
+  ].join('') : '';
+  const faqHtml = faqs.length ? `<section class="${k}-faq"><h2>${esc(dict.faq)}</h2>${faqs.map((f) => `<details><summary>${esc(f.q)}</summary><p>${esc(f.a)}</p></details>`).join('')}</section>` : '';
+  const linkHtml = links.length ? `<section class="${k}-sec"><h2>${esc(dict.related)}</h2><div class="${k}-grid">${links.slice(0, 6).map((l) => `<div class="${k}-item"><a href="${esc(pagePathHref(l.path))}" style="font-weight:650;color:var(--${k}-pri)">${esc(l.title || l.path)}</a></div>`).join('')}</div></section>` : '';
+  const body = `<article class="${k}-wrap ${k}-article"><div class="${k}-eyebrow">${esc(page.page_type || 'article')}</div><h1>${esc(page.title || cfg.brand)}</h1><p class="${k}-muted" style="margin-bottom:24px">${esc(page.meta_description || '')}</p>${productHtml}${paragraphs}${faqHtml}</article>${linkHtml}<section class="${k}-sec" id="contact"><div class="${k}-wrap"><h2>${esc(dict.inquiryTitle)}</h2>${renderForm(cfg, dict, profile, ctx.pagePath, ctx.leadEndpoint)}</div></section>`;
+  return `${renderNav(profile, cfg, dict, k)}${crumbs}<main>${body}</main>${renderFooter(cfg, dict, profile, Boolean(ctx.evidencePaths?.length))}`;
+}
+
+function schemaForPage(profile, cfg, page, canonical, ctxProduct = null, ctxEvidence = null) {
+  const base = { '@context': 'https://schema.org' };
+  const c = cfg.contact || {};
+  const ent = ctxEvidence?.entity || {};
+  const org = {
+    '@type': profile.components?.schema || 'Organization',
+    name: cfg.brand,
+    legalName: ent.legal_name || undefined,
+    identifier: ent.registration_no || undefined,
+    url: `https://${cfg.domain}/`,
+    description: cfg.seo?.description || cfg.tagline,
+    email: ent.email || c.email || undefined,
+    telephone: ent.phone || c.phone || undefined,
+    address: ent.address ? { '@type': 'PostalAddress', streetAddress: ent.address } : undefined
+  };
+  if (ctxEvidence && ctxEvidence.item) {
+    const item = ctxEvidence.item;
+    const pageType = item.kind === 'author' ? 'ProfilePage' : 'AboutPage';
+    return {
+      ...base,
+      '@graph': [
+        org,
+        { '@type': pageType, name: item.title, description: item.summary || '', url: canonical,
+          ...(item.kind === 'author' ? { mainEntity: { '@type': 'Person', name: item.title, jobTitle: item.meta?.role || '' } } : {}) },
+        { '@type': 'BreadcrumbList', itemListElement: [
+          { '@type': 'ListItem', position: 1, name: L(cfg).home, item: `https://${cfg.domain}/` },
+          { '@type': 'ListItem', position: 2, name: L(cfg).evidence, item: `https://${cfg.domain}/evidence` },
+          { '@type': 'ListItem', position: 3, name: item.title, item: canonical }
+        ] }
+      ]
+    };
+  }
+  if (!page || page.page_type === 'home') return { ...base, ...org };
+  const type = page.page_type;
+  const specific = type === 'product'
+    ? {
+        '@type': 'Product', name: page.title, description: page.meta_description,
+        sku: page.product_id || undefined,
+        brand: { '@type': 'Brand', name: cfg.brand },
+        ...(ctxProduct ? { additionalProperty: Object.entries(ctxProduct.specs || {}).slice(0, 20).map(([name, value]) => ({ '@type': 'PropertyValue', name, value })) } : {})
+      }
+    : type === 'faq'
+      ? { '@type': 'FAQPage', mainEntity: (parseContent(page.content_json).faqs || []).map((f) => ({ '@type': 'Question', name: f.q, acceptedAnswer: { '@type': 'Answer', text: f.a } })) }
+      : { '@type': type === 'article' ? 'Article' : 'WebPage', headline: page.title, description: page.meta_description, dateModified: page.updated_at };
+  return {
+    ...base,
+    '@graph': [
+      org,
+      specific,
+      { '@type': 'BreadcrumbList', itemListElement: [
+        { '@type': 'ListItem', position: 1, name: L(cfg).home, item: `https://${cfg.domain}/` },
+        { '@type': 'ListItem', position: 2, name: page.title, item: canonical }
+      ] }
+    ]
+  };
+}
+
+function renderPageHtml(profile, cfg, ctx) {
+  const page = ctx.page || null;
+  const evItem = ctx.evidenceItem || null;
+  const title = evItem?.title || (ctx.evidenceIndex ? L(cfg).evidence : null) || page?.title || cfg.seo?.title || cfg.brand;
+  const desc = evItem?.summary || (ctx.evidenceIndex ? L(cfg).legalName : null) || page?.meta_description || cfg.seo?.description || cfg.tagline || '';
+  const canonical = `https://${cfg.domain}${ctx.pagePath}`;
+  const css = renderProfileCss(profile, { detail: Boolean(page || evItem || ctx.evidenceIndex) });
+  const body = evItem
+    ? renderEvidencePage(profile, cfg, ctx)
+    : ctx.evidenceIndex
+      ? renderEvidenceIndex(profile, cfg, ctx)
+      : page ? renderDetailPage(profile, cfg, ctx) : renderHome(profile, cfg, ctx);
+  const schema = JSON.stringify(schemaForPage(
+    profile, cfg, evItem || ctx.evidenceIndex ? null : page, canonical,
+    page?.product_id ? ctx.productById?.get(page.product_id) : null,
+    evItem ? { item: evItem, entity: ctx.evidenceBundle?.entity || {} } : null
+  ));
+  const head = `<!DOCTYPE html><html lang="${cfg.lang}" dir="${cfg.dir || 'ltr'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><meta name="description" content="${esc(desc)}"><meta property="og:locale" content="${esc(cfg.ogLocale || 'en_US')}"><link rel="canonical" href="${esc(canonical)}"><style>${css}</style><script type="application/ld+json">${schema}</script></head>`;
+  return `${head}<body>${body}</body></html>`;
+}
+
+function sitemapsFromPaths(domain, paths) {
+  const shards = [];
+  const perShard = 1000;
+  for (let i = 0; i < paths.length; i += perShard) {
+    const slice = paths.slice(i, i + perShard);
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
+      slice.map((p) => `  <url><loc>https://${domain}${pagePathHref(p)}</loc></url>`).join('\n') + `\n</urlset>\n`;
+    shards.push({ path: `sitemap-${shards.length + 1}.xml`, content: xml, contentType: guessContentType('sitemap.xml') });
+  }
+  const index = `<?xml version="1.0" encoding="UTF-8"?>\n<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
+    shards.map((s) => `  <sitemap><loc>https://${domain}/${s.path}</loc></sitemap>`).join('\n') + `\n</sitemapindex>\n`;
+  return [{ path: 'sitemap.xml', content: index, contentType: guessContentType('sitemap.xml') }, ...shards];
+}
+
+/**
+ * 统一入口：站点地图驱动的多页静态站生成。
+ * 兼容旧调用（无 pages 参数时生成单页，仍使用独立 design profile）。
+ */
+function generateSiteFiles(templateConfig, siteConfig, site, options = {}) {
+  const cfg = mergeConfig(templateConfig, siteConfig, site);
+  const profile = options.profile || (site?.id ? (getActiveProfile(site.id) || ensureProfile(site)) : ensureProfile(site));
+  const pages = (options.pages || []).filter((p) => ['approved', 'published'].includes(p.status));
+  const leadEndpoint = options.leadEndpoint || getSettingValue('lead_endpoint', '');
+  const files = [];
+  const metrics = [];
+  const { siteImageAssets, siteImageMap } = require('./image-recipes');
+  const { siteProducts: loadProductsForSite } = require('./products');
+  const evidence = require('./evidence');
+  const pList = options.siteProducts || (site?.id ? loadProductsForSite(site.id) : []);
+  const productImageMap = site?.id ? siteImageMap(site.id) : new Map();
+  const productById = new Map(pList.map((p) => [p.id, p]));
+  if (site?.id) files.push(...siteImageAssets(site.id));
+
+  // E-E-A-T 证据页路由：单条直接落在 /<kind>，多条落在 /<kind> 与 /<kind>/<slug>
+  const evidenceBundle = site?.id ? evidence.evidenceBundle(site.id) : { entity: {}, items: [], byKind: {} };
+  const evidenceLinks = new Map();
+  const evidenceRoutes = new Map();
+  if (evidenceBundle.items.length) {
+    evidenceRoutes.set('/evidence', { index: true });
+    for (const kind of evidence.KIND_KEYS) {
+      const items = evidenceBundle.byKind[kind] || [];
+      if (!items.length) continue;
+      const base = evidence.KINDS[kind].path;
+      if (items.length === 1) {
+        evidenceLinks.set(items[0].id, base);
+        evidenceRoutes.set(base, { item: items[0] });
+      } else {
+        evidenceRoutes.set(base, { indexKind: kind });
+        for (const item of items) {
+          const p = `${base}/${item.slug}`;
+          evidenceLinks.set(item.id, p);
+          evidenceRoutes.set(p, { item });
+        }
+      }
+    }
+  }
+  const evidencePaths = [...evidenceRoutes.keys()];
+
+  const baseCtx = {
+    profile,
+    cfg,
+    leadEndpoint,
+    evidenceBundle,
+    evidenceLinks,
+    evidencePaths,
+    siteProducts: pList,
+    productImageMap,
+    productById
+  };
+  const homeCtx = {
+    ...baseCtx,
+    page: null,
+    pagePath: '/',
+    productImageMap,
+    productById,
+    relatedProducts: pages.filter((p) => p.page_type === 'product').slice(0, 2).map((p) => ({
+      name: p.title.slice(0, 64), desc: (p.meta_description || '').slice(0, 60), path: p.path
+    }))
+  };
+  const homeHtml = renderPageHtml(profile, cfg, homeCtx);
+  files.push({ path: 'index.html', content: homeHtml, contentType: guessContentType('index.html') });
+  metrics.push({ path: '/', bytes: Buffer.byteLength(homeHtml), cssBytes: Buffer.byteLength(renderProfileCss(profile)), jsBytes: 0 });
+
+  for (const p of pages) {
+    const pagePath = pagePathHref(p.path);
+    if (pagePath === '/') continue;
+    const html = renderPageHtml(profile, cfg, { ...homeCtx, page: p, pagePath });
+    const filePath = pagePath.replace(/^\//, '').replace(/\/$/, '') || 'index.html';
+    const finalPath = /\.(html?|xml|txt)$/i.test(filePath) ? filePath : `${filePath}/index.html`;
+    files.push({ path: finalPath, content: html, contentType: guessContentType(finalPath) });
+    metrics.push({ path: pagePath, bytes: Buffer.byteLength(html), cssBytes: Buffer.byteLength(renderProfileCss(profile)), jsBytes: 0 });
+  }
+
+  for (const [evPath, route] of evidenceRoutes) {
+    const html = renderPageHtml(profile, cfg, {
+      ...baseCtx,
+      page: null,
+      pagePath: evPath,
+      evidenceIndex: Boolean(route.index || route.indexKind),
+      indexKind: route.indexKind || null,
+      evidenceItem: route.item || null
+    });
+    const filePath = evPath.replace(/^\//, '').replace(/\/$/, '') + '/index.html';
+    files.push({ path: filePath, content: html, contentType: guessContentType('index.html') });
+    metrics.push({ path: evPath, bytes: Buffer.byteLength(html), cssBytes: Buffer.byteLength(renderProfileCss(profile)), jsBytes: 0 });
+  }
+
+  const paths = ['/', ...pages.map((p) => p.path).filter((p) => p !== '/'), ...evidencePaths];
+  files.push(...sitemapsFromPaths(cfg.domain, paths));
+  files.push({ path: 'robots.txt', content: `User-agent: *\nAllow: /\nSitemap: https://${cfg.domain}/sitemap.xml\n`, contentType: guessContentType('robots.txt') });
+
+  const headers = `/*\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin-when-cross-origin\n  X-Frame-Options: SAMEORIGIN\n`;
+  const audit = auditFiles(files, metrics, profile);
+  return { cfg, profile, files, headers, metrics, audit };
+}
+
+function getSettingValue(key, fallback = '') {
+  try {
+    const { get } = require('./db');
+    return get('SELECT value FROM settings WHERE key=?', [key])?.value || fallback;
+  } catch { return fallback; }
+}
+
+function auditFiles(files, metrics, profile) {
+  const cssBytes = Buffer.byteLength(renderProfileCss(profile));
+  const home = metrics.find((m) => m.path === '/') || { bytes: 0 };
+  const htmlFiles = files.filter((f) => f.path.endsWith('.html'));
+  const violations = [];
+  if (home.bytes > HOME_HTML_BUDGET) violations.push(`首页 HTML ${home.bytes} B 超出 ${HOME_HTML_BUDGET} B 预算`);
+  if (cssBytes > CSS_BUDGET) violations.push(`关键 CSS ${cssBytes} B 超出 ${CSS_BUDGET} B 预算`);
+  const oversize = htmlFiles.filter((f) => {
+    const budget = f.path === 'index.html' ? HOME_HTML_BUDGET : DETAIL_HTML_BUDGET;
+    return Buffer.byteLength(f.content) > budget;
+  });
+  if (oversize.length) violations.push(`${oversize.length} 个页面 HTML 超出预算（首页 ${HOME_HTML_BUDGET} B / 内容页 ${DETAIL_HTML_BUDGET} B）`);
+  const jsFiles = files.filter((f) => /\.js$/i.test(f.path));
+  if (jsFiles.length) violations.push(`存在 ${jsFiles.length} 个 JS 文件，违反 0 JS 约束`);
+  const external = htmlFiles.filter((f) =>
+    /<(?:script|img|iframe)[^>]+src=["']?https?:\/\//i.test(f.content) ||
+    /<link[^>]+rel=["']?(?:stylesheet|preload|modulepreload)["']?[^>]+href=["']?https?:\/\//i.test(f.content));
+  if (external.length) violations.push(`存在 ${external.length} 个外部阻塞资源`);
+  return {
+    pass: violations.length === 0,
+    homeBytes: home.bytes,
+    cssBytes,
+    jsBytes: 0,
+    htmlFiles: htmlFiles.length,
+    totalFiles: files.length,
+    requests: htmlFiles.length ? 1 : 0,
+    violations,
+    skeleton: profile.skeleton,
+    classPrefix: profile.components?.classPrefix
+  };
+}
+
+module.exports = {
+  generateSiteFiles, renderPageHtml, renderHome, renderDetailPage,
+  renderProfileCss, auditFiles, sitemapsFromPaths, mergeConfig, L, esc,
+  HOME_HTML_BUDGET, DETAIL_HTML_BUDGET, CSS_BUDGET
+};

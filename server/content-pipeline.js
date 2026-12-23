@@ -1,0 +1,502 @@
+'use strict';
+
+const crypto = require('node:crypto');
+const { all, get, run, log, now } = require('./db');
+const ai = require('./ai');
+const { ensureProfile } = require('./design');
+const { checkPage, storeFingerprint, pruneFingerprints } = require('./similarity');
+const { renderPageHtml, auditFiles, renderProfileCss, mergeConfig } = require('./site-generator');
+const i18n = require('./i18n');
+const factChecker = require('./fact-check');
+const evidence = require('./evidence');
+function parseJson(str, fallback = {}) {
+  try { return JSON.parse(str || '{}'); } catch { return fallback; }
+}
+
+const REGIONS = ['Germany', 'United States', 'United Kingdom', 'Netherlands', 'Australia', 'Canada', 'France', 'Japan', 'Singapore', 'UAE', 'Italy', 'Sweden'];
+const CN_REGIONS = ['华东', '华南', '华北', '欧洲', '北美', '东南亚', '中东', '澳洲'];
+const INDUSTRIES = ['automotive', 'medical device', 'aerospace', 'packaging', 'robotics', 'renewable energy', 'food processing', 'construction', 'electronics', 'logistics'];
+const VARIANTS = ['precision', 'custom', 'OEM', 'industrial', 'wholesale', 'bulk', 'certified', 'high-tolerance', 'automated', 'heavy-duty', 'compact', 'corrosion-resistant'];
+const INTENTS = ['commercial', 'informational', 'transactional', 'local'];
+const PAGE_TYPES = ['pillar', 'cluster', 'product', 'region', 'article', 'faq'];
+
+function uid(prefix) {
+  return `${prefix}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function hashInt(str) {
+  return parseInt(crypto.createHash('sha256').update(String(str)).digest('hex').slice(0, 8), 16);
+}
+
+function slugify(text) {
+  return String(text || '').toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 72) || 'page';
+}
+
+function pick(arr, seed, offset = 0) {
+  return arr[(hashInt(`${seed}#${offset}`)) % arr.length];
+}
+
+function getSiteContext(siteId) {
+  const site = get('SELECT * FROM sites WHERE id=?', [siteId]);
+  if (!site) throw new Error('站点不存在');
+  const template = get('SELECT * FROM templates WHERE id=?', [site.template_id]) || get('SELECT * FROM templates WHERE id=?', ['manufacturing']);
+  const cfg = mergeConfig(parseJson(template?.config_json), parseJson(site.config_json), site);
+  const profile = ensureProfile(site);
+  return { site, cfg, profile };
+}
+
+// ---------- 1. AI 自主扩词 ----------
+
+function localKeywords(site, { seed, language = 'en', targetCount = 60 }) {
+  const lang = i18n.normalizeLang(language) || i18n.legacyLang(language) || 'en';
+  const isZh = lang === 'zh';
+  const base = String(seed || site.name || 'B2B manufacturing').trim();
+  const terms = isZh
+    ? { regions: CN_REGIONS, variants: VARIANTS, industries: INDUSTRIES }
+    : i18n.localTerms(lang);
+  const tpl = isZh
+    ? {
+        pillar: [`${base} 完整指南`, `${base} 供应商与厂家`],
+        cluster: [`${base} {variant} 方案`, `${base} 定制规格`],
+        product: [`${base} {variant} {industry} 定制加工`, `${base} OEM 代工`],
+        region: [`${base} {region} 供应商`, `${base} {region} 出口`],
+        article: [`如何选择 ${base} 供应商`, `${base} 成本与交期分析`],
+        faq: [`${base} 常见问题`, `${base} 最小起订量与认证`]
+      }
+    : i18n.localKeywordTemplate(lang);
+  const fill = (s, variant = '', industry = '', region = '') =>
+    String(s).replace(/\{base\}/g, base).replace(/\{variant\}/g, variant).replace(/\{industry\}/g, industry).replace(/\{region\}/g, region);
+
+  const out = [];
+  const used = new Set();
+  const add = (keyword, pageType, cluster, intent, region, idx) => {
+    const key = keyword.toLowerCase();
+    if (used.has(key)) return;
+    used.add(key);
+    const h = hashInt(`${site.domain}|${keyword}|${idx}`);
+    out.push({
+      keyword,
+      cluster,
+      page_type: pageType,
+      intent,
+      region,
+      language: lang,
+      volume: 120 + (h % 4800),
+      difficulty: Number((12 + (h % 680) / 10).toFixed(1))
+    });
+  };
+
+  add(fill(tpl.pillar[0]), 'pillar', base, 'commercial', '', 0);
+  for (const variant of terms.variants.slice(0, 5)) {
+    add(fill(tpl.cluster[0], variant), 'cluster', base, 'commercial', '', out.length + 1);
+  }
+  for (let i = 0; out.length < targetCount && i < targetCount * 4; i++) {
+    const type = PAGE_TYPES[i % PAGE_TYPES.length];
+    const variant = pick(terms.variants, `${base}:${i}`, 11);
+    const industry = pick(terms.industries, `${base}:${i}`, 23);
+    const region = pick(terms.regions, `${base}:${i}`, 37);
+    const options = tpl[type] || tpl.cluster;
+    const keyword = fill(options[i % options.length], variant, industry, region);
+    const intent = type === 'region' ? 'local' : type === 'article' || type === 'faq' ? 'informational' : type === 'product' ? 'transactional' : 'commercial';
+    add(keyword, type, type === 'pillar' ? base : `${base} / ${type}`, intent, type === 'region' ? region : '', i);
+  }
+  return out.slice(0, targetCount);
+}
+
+async function expandKeywords(siteId, { seed = '', language = '', targetCount = 60, regions = '', useAi = true } = {}) {
+  const { site, cfg } = getSiteContext(siteId);
+  const baseSeed = String(seed || cfg.brand || site.name).trim();
+  const lang = i18n.normalizeLang(language || site.lang || cfg.langCode) || i18n.legacyLang(language || site.lang || cfg.langCode) || 'en';
+  const langName = i18n.langInfo(lang).fullName;
+  const count = Math.max(5, Math.min(500, Number(targetCount) || 60));
+  let keywords = [];
+  let engine = 'local';
+
+  if (useAi && ai.hasConfiguredProvider()) {
+    try {
+      const prompt = `You are a B2B export SEO strategist. Seed product/industry: "${baseSeed}". Language: ${langName}. Target markets: ${regions || 'global B2B buyers'}.
+Generate ${count} unique, realistic long-tail B2B keywords forming topical clusters. Return STRICT JSON: {"keywords":[{"keyword":"...","cluster":"...","page_type":"pillar|cluster|product|region|article|faq","intent":"commercial|informational|transactional|local","region":"...","volume":1200,"difficulty":32.5}]}.
+Rules: every keyword MUST be written naturally in ${langName} (do not mix English), no keyword stuffing, vary commercial/informational/local intent, include region-specific and application-specific terms, realistic volume estimates.`;
+      const resp = await ai.chat({ task: 'expand', system: 'Return only valid JSON. No markdown.', user: prompt, json: true, maxTokens: 3600 });
+      keywords = (resp.keywords || resp.items || []).filter((k) => k && k.keyword).map((k) => ({
+        keyword: String(k.keyword).trim(),
+        cluster: String(k.cluster || baseSeed).trim(),
+        page_type: PAGE_TYPES.includes(k.page_type) ? k.page_type : 'cluster',
+        intent: INTENTS.includes(k.intent) ? k.intent : 'commercial',
+        region: String(k.region || '').trim(),
+        language: lang,
+        volume: Math.max(0, Number(k.volume) || 0),
+        difficulty: Math.max(0, Math.min(100, Number(k.difficulty) || 0))
+      }));
+      if (keywords.length >= 5) engine = 'ai';
+      else keywords = [];
+    } catch (err) {
+      log({ level: 'warn', scope: 'content', targetId: siteId, action: 'keywords.ai.fail', message: `AI 扩词失败，回退本地引擎: ${err.message}` });
+    }
+  }
+  if (!keywords.length) keywords = localKeywords(site, { seed: baseSeed, language: lang, targetCount: count });
+
+  const stamp = now();
+  let inserted = 0;
+  for (const k of keywords) {
+    if (get('SELECT id FROM keyword_clusters WHERE site_id=? AND lower(keyword)=lower(?)', [siteId, k.keyword])) continue;
+    run(`INSERT INTO keyword_clusters (id, site_id, seed, cluster, keyword, intent, page_type, language, region, volume, difficulty, status, created_at, updated_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,'planned',?,?)`,
+      [uid('kw'), siteId, baseSeed, k.cluster, k.keyword, k.intent, k.page_type, k.language, k.region, k.volume, k.difficulty, stamp, stamp]);
+    inserted++;
+  }
+  log({ level: 'success', scope: 'content', targetId: siteId, action: 'keywords.expand', message: `${site.domain} 扩展关键词：新增 ${inserted} 个（引擎 ${engine}，种子「${baseSeed}」）`, detail: { engine, seed: baseSeed, inserted } });
+  return { siteId, engine, seed: baseSeed, total: keywords.length, inserted, totalInDb: countBy('SELECT COUNT(*) AS n FROM keyword_clusters WHERE site_id=?', [siteId]) };
+}
+
+function countBy(sql, params = []) {
+  return get(sql, params).n;
+}
+
+// ---------- 2. 站点地图与页面大纲 ----------
+
+function pathForKeyword(profile, pageType, keyword, index) {
+  const slug = slugify(keyword).replace(/[^a-z0-9-]/g, '') || `topic-${index}`;
+  const style = profile.components?.urlStyle || 'flat';
+  if (style === 'html') return `/${slug}.html`;
+  if (style === 'nested') {
+    const dir = { pillar: 'guides', product: 'products', region: 'markets', article: 'insights', faq: 'faq', cluster: 'topics' }[pageType] || 'topics';
+    return `/${dir}/${slug}`;
+  }
+  return `/${slug}`;
+}
+
+function localOutline(keyword, pageType, cfg, index) {
+  const code = cfg.langCode || i18n.legacyLang(cfg.lang) || 'en';
+  const data = i18n.localOutlineData(code);
+  const heads = data.heads;
+  const faqQ = data.faqQ.map((q) => q.replace(/\{kw\}/g, keyword));
+  const offset = index % heads.length;
+  return {
+    h1: keyword,
+    sections: [heads[offset], heads[(offset + 1) % heads.length], heads[(offset + 2) % heads.length]],
+    faqs: faqQ.slice(0, 2 + (index % 2)).map((q, i) => {
+      const answer = i18n.localAnswerData(code);
+      const v = answer.variants[hashInt(`${keyword}:${i}`) % answer.variants.length];
+      return { q, a: answer.answer.replace(/\{kw\}/g, keyword).replace(/\{brand\}/g, cfg.brand).replace(/\{v\}/g, v) };
+    })
+  };
+}
+
+async function buildSitemap(siteId, { maxPages = 1200, useAi = false } = {}) {
+  const { site, cfg, profile } = getSiteContext(siteId);
+  const stamp = now();
+  const limit = Math.max(1, Math.min(3000, Number(maxPages) || 1200));
+
+  // 首页固定页
+  if (!get('SELECT id FROM pages WHERE site_id=? AND path=?', [siteId, '/'])) {
+    run(`INSERT INTO pages (id, site_id, path, title, meta_description, page_type, outline_json, content_json, status, design_profile_id, created_at, updated_at)
+         VALUES (?,?,?,?,?,'home','{}','{}','published',?,?,?)`,
+      [uid('pg'), siteId, '/', cfg.seo?.title || cfg.brand, cfg.seo?.description || cfg.tagline || '', profile.id, stamp, stamp]);
+  }
+
+  const keywords = all("SELECT * FROM keyword_clusters WHERE site_id=? AND status='planned' ORDER BY volume DESC, created_at ASC LIMIT ?", [siteId, limit]);
+  const existingPaths = new Set(all('SELECT path FROM pages WHERE site_id=?', [siteId]).map((p) => p.path));
+  let created = 0;
+  for (let i = 0; i < keywords.length; i++) {
+    const kw = keywords[i];
+    let path = pathForKeyword(profile, kw.page_type, kw.keyword, i);
+    let suffix = 2;
+    while (existingPaths.has(path)) {
+      path = pathForKeyword(profile, kw.page_type, `${kw.keyword}-${suffix}`, i + suffix);
+      suffix++;
+    }
+    existingPaths.add(path);
+
+    let outline = localOutline(kw.keyword, kw.page_type, cfg, i);
+    if (useAi && ai.hasConfiguredProvider()) {
+      try {
+        const resp = await ai.chat({ task: 'outline', system: 'Return only valid JSON.', json: true, maxTokens: 1200,
+          user: `Create a concise SEO page outline for a B2B export site. Brand: ${cfg.brand}. Keyword: "${kw.keyword}". Page type: ${kw.page_type}. Write ALL headings, FAQ questions and answers entirely in ${i18n.langInfo(cfg.langCode).fullName} (never mix English). Return JSON: {"h1":"...","sections":["...","...","..."],"faqs":[{"q":"...","a":"..."}]}.` });
+        if (resp.h1 && Array.isArray(resp.sections) && resp.sections.length) outline = resp;
+      } catch (err) {
+        log({ level: 'warn', scope: 'content', targetId: siteId, action: 'outline.ai.fail', message: `AI 大纲失败，回退本地: ${err.message}` });
+      }
+    }
+    const title = outline.h1 || kw.keyword;
+    const meta = `${kw.keyword} — ${cfg.brand}. ${cfg.seo?.description || cfg.tagline || i18n.dictFor(cfg.langCode).getQuote}`.slice(0, 158);
+    const pageId = uid('pg');
+    run(`INSERT INTO pages (id, site_id, keyword_id, path, title, meta_description, page_type, outline_json, content_json, status, design_profile_id, created_at, updated_at)
+         VALUES (?,?,?,?,?,?,?,?,?,'planned',?,?,?)`,
+      [pageId, siteId, kw.id, path, title, meta, kw.page_type, JSON.stringify(outline), '{}', profile.id, stamp, stamp]);
+    run("UPDATE keyword_clusters SET status='outlined', page_id=?, updated_at=? WHERE id=?", [pageId, stamp, kw.id]);
+    created++;
+  }
+  syncPageCount(siteId);
+  log({ level: 'success', scope: 'content', targetId: siteId, action: 'sitemap.build', message: `${site.domain} 生成站点地图：新增 ${created} 个页面大纲（骨架 ${profile.skeleton}，URL 形态 ${profile.components.urlStyle}）` });
+  return { siteId, created, totalPages: countBy('SELECT COUNT(*) AS n FROM pages WHERE site_id=?', [siteId]), skeleton: profile.skeleton, urlStyle: profile.components.urlStyle };
+}
+
+function syncPageCount(siteId) {
+  const n = countBy("SELECT COUNT(*) AS n FROM pages WHERE site_id=? AND status IN ('approved','published')", [siteId]);
+  run('UPDATE sites SET page_count=?, updated_at=? WHERE id=?', [n, now(), siteId]);
+  return n;
+}
+
+// ---------- 3. 逐页初稿 + 双层质检 ----------
+
+const EN_CLAUSES = {
+  openers: [
+    'When sourcing {kw}', 'For {region} procurement of {kw}', 'In {ptype} projects covering {kw}',
+    'Before issuing a purchase order for {kw}', 'Across {brand} supply programs for {kw}',
+    'During technical review of {kw}', 'For distributors and OEMs evaluating {kw}',
+    'When planning multi-batch {kw} deliveries'
+  ],
+  bodies: [
+    'we verify material certificates, tolerance capability and effective production capacity',
+    'documented incoming inspection and in-process checks accompany every production batch',
+    'packaging, labeling and export documents are aligned with destination customs rules',
+    'custom dimensions, surface treatment and third-party test reports can be specified',
+    'our engineering team reviews drawings within 24 hours and confirms feasible tolerances',
+    'batch traceability links each shipment to its QC record and responsible line',
+    'consolidated production scheduling reduces setup cost across repeat orders',
+    'freight planning covers sea, air and rail options with fixed cut-off times',
+    'sample evaluation confirms performance under actual operating conditions',
+    'tooling, lead time and unit pricing are confirmed before mass production starts'
+  ],
+  closers: [
+    'so total landed cost remains predictable', 'before any tooling is released',
+    'to reduce clearance delays at destination ports', 'without compromising acceptance criteria',
+    'for long-term supply agreements', 'with a full inspection report on request',
+    'across both prototype and volume runs', 'under a dedicated account manager',
+    'within the agreed delivery window', 'based on confirmed drawings and specifications'
+  ]
+};
+
+const ZH_CLAUSES = {
+  openers: [
+    '在采购 {kw} 时', '面向 {region} 市场的 {kw} 项目', '在 {ptype} 场景中评估 {kw}',
+    '下达 {kw} 订单之前', '在 {brand} 的 {kw} 交付流程中', '评审 {kw} 技术图纸阶段',
+    '针对分销商与 OEM 的 {kw} 需求', '规划多批次 {kw} 发运时'
+  ],
+  bodies: [
+    '我们先核对材质证明、公差能力与有效产能',
+    '每批产品均附来料检验、制程巡检与出货记录',
+    '包装、标签与出口单证按目的港清关要求准备',
+    '支持按图纸定制尺寸、表面处理与第三方检测',
+    '工程团队在 24 小时内完成图纸评审并确认公差',
+    '批次追溯码关联质检报告与对应产线',
+    '合并排产降低重复订单的模具与调机成本',
+    '海运、空运与铁路方案均设固定截单时间',
+    '样品验证用于确认实际工况下的性能表现',
+    '模具、交期与单价在量产前书面确认'
+  ],
+  closers: [
+    '确保到岸总成本可控', '再释放模具与排产计划', '降低目的港通关延误风险',
+    '同时满足验收标准', '适合长期框架合作', '并可随时提供完整检验报告',
+    '覆盖打样与批量两个阶段', '由专属客户经理跟进', '在约定交付窗口内完成',
+    '以确认图纸与规格书为准'
+  ]
+};
+
+function composeSentence(clauses, seed, kw, brand, region, ptype) {
+  const fill = (s) => s.replace(/\{kw\}/g, kw).replace(/\{brand\}/g, brand).replace(/\{region\}/g, region).replace(/\{ptype\}/g, ptype);
+  const o = clauses.openers[hashInt(`${seed}:o`) % clauses.openers.length];
+  const b = clauses.bodies[hashInt(`${seed}:b`) % clauses.bodies.length];
+  const c = clauses.closers[hashInt(`${seed}:c`) % clauses.closers.length];
+  return `${fill(o)}，${fill(b)}${fill(c)}。`;
+}
+
+function localContent(page, cfg, allPages, index) {
+  const kw = page.title || page.path;
+  const isZh = cfg.lang === 'zh-CN';
+  const clauses = isZh ? ZH_CLAUSES : EN_CLAUSES;
+  const outline = parseJson(page.outline_json, {});
+  const sections = Array.isArray(outline.sections) && outline.sections.length ? outline.sections : [kw];
+  const region = pick(REGIONS, `${page.id}:region`, 3);
+  const fill = (tpl) => tpl.replace(/\{kw\}/g, kw).replace(/\{brand\}/g, cfg.brand).replace(/\{region\}/g, region);
+  const blocks = [];
+  const verifiedFacts = [...new Set(factChecker.extractFacts(evidence.allowedFacts(page.site_id).map((f) => f.value).join(' ')).map((f) => f.raw))];
+  const ordered = [...sections].sort((a, b) => hashInt(`${page.id}:sec:${a}`) - hashInt(`${page.id}:sec:${b}`));
+  const sectionCount = Math.min(ordered.length, 2 + (hashInt(`${page.id}:count`) % 3));
+  const opening = isZh
+    ? `本页聚焦「${kw}」，面向 ${region} 及全球 B2B 采购方，梳理 ${cfg.brand} 在 ${page.page_type || 'supply'} 场景下的执行标准与交付要点。`
+    : `This page addresses ${kw} for ${region} and global B2B buyers, outlining ${cfg.brand}'s execution standards and delivery criteria for ${page.page_type || 'supply'} projects.`;
+  for (let s = 0; s < sectionCount; s++) {
+    const count = 2 + (hashInt(`${page.id}:len:${s}`) % 2);
+    const sentences = [s === 0 ? opening : ''];
+    for (let j = 0; j < count; j++) {
+      sentences.push(composeSentence(clauses, `${page.id}:${s}:${j}`, kw, cfg.brand, region, page.page_type || 'supply'));
+    }
+  const spec = isZh
+    ? `参考参数：批次编号 ${String(hashInt(page.id)).slice(0, 6)}，交付区域 ${region}，支持按图纸与验收标准定制。`
+    : `Reference parameters: batch code ${String(hashInt(page.id)).slice(0, 6)}, target market ${region}, customizable to drawing and acceptance criteria.`;
+    if (s === sectionCount - 1) sentences.push(spec);
+    const slice = verifiedFacts.slice(s * 2, s * 2 + 3);
+    if (slice.length) {
+      sentences.push(isZh
+        ? `可核验事实：${slice.join('、')}；以上参数与标准号来自本站产品主数据与证据库。`
+        : `Verified facts: ${slice.join(', ')}; these figures and standards come from this site's product master data and evidence records.`);
+    }
+    blocks.push({ h: ordered[s], p: sentences.filter(Boolean).join(' ') });
+  }
+  const faqs = Array.isArray(outline.faqs) && outline.faqs.length ? outline.faqs : [];
+  const related = allPages.filter((p) => p.id !== page.id && p.path !== '/').slice(0, 6);
+  const links = [];
+  for (let i = 0; i < Math.min(4 + (index % 2), related.length); i++) {
+    const idx = (hashInt(`${page.id}:link:${i}`) % related.length);
+    const r = related[idx];
+    if (r && !links.some((x) => x.path === r.path)) links.push({ path: r.path, title: r.title });
+  }
+  return { blocks, faqs, links, wordCount: blocks.reduce((n, b) => n + b.p.split(/\s+/).length, 0) };
+}
+
+function qualityScore(page, html, content, audit) {
+  const kw = String(page.title || '').toLowerCase();
+  const first = String(content.blocks?.[0]?.p || '').toLowerCase();
+  const words = content.wordCount || 0;
+  let score = 0;
+  if (page.title && page.title.length >= 8) score += 20;
+  if (page.meta_description && page.meta_description.length >= 40) score += 15;
+  if (kw && first.includes(kw.split(' ')[0])) score += 15;
+  if (words >= 120) score += 20;
+  else if (words >= 70) score += 10;
+  if ((content.faqs || []).length >= 2) score += 10;
+  if ((content.links || []).length >= 2) score += 10;
+  if (audit.pass) score += 10;
+  return Math.min(100, score);
+}
+
+async function draftPage(pageId, { useAi = true } = {}) {
+  const page = get('SELECT * FROM pages WHERE id=?', [pageId]);
+  if (!page) throw new Error('页面不存在');
+  const { site, cfg, profile } = getSiteContext(page.site_id);
+  const allPages = all('SELECT * FROM pages WHERE site_id=? ORDER BY created_at ASC', [site.id]);
+  const index = allPages.findIndex((p) => p.id === page.id);
+  const langCode = cfg.langCode || i18n.legacyLang(cfg.lang) || 'en';
+  const langName = i18n.langInfo(langCode).fullName;
+  const localSupported = langCode === 'en' || langCode === 'zh';
+  let content = null;
+  let engine = 'local';
+
+  if (!localSupported && !(useAi && ai.hasConfiguredProvider())) {
+    run("UPDATE pages SET status='failed', updated_at=? WHERE id=?", [now(), page.id]);
+    log({ level: 'warn', scope: 'content', targetId: site.id, action: 'page.draft.lang.blocked',
+      message: `${page.path} 未生成：${langName} 站点需要配置 AI Key（本地引擎仅支持英语与中文，禁止输出跨语种占位）` });
+    return { pageId: page.id, path: page.path, status: 'failed', engine: 'none', qualityScore: 0, languageCheck: { ok: false, reason: `需配置 AI Key 才能生成 ${langName} 正文` } };
+  }
+
+  if (useAi && ai.hasConfiguredProvider()) {
+    try {
+      const outline = parseJson(page.outline_json, {});
+      const verifiedFacts = [...new Set(factChecker.extractFacts(evidence.allowedFacts(site.id).map((f) => f.value).join(' ')).map((f) => f.raw))].slice(0, 20);
+      const prompt = `Write a genuinely useful B2B export landing page draft entirely in ${langName}.
+Brand: ${cfg.brand}. Domain: ${cfg.domain}. Target keyword: "${page.title}". Page type: ${page.page_type}.
+Sections: ${JSON.stringify(outline.sections || [])}. FAQs: ${JSON.stringify((outline.faqs || []).map((f) => f.q))}.
+Return STRICT JSON: {"blocks":[{"h":"heading","p":"80-120 words of specific, non-boilerplate copy"}],"faqs":[{"q":"...","a":"..."}]}.
+Rules: write ALL text solely in ${langName}, never mix English or other languages; avoid generic filler, include concrete specifications and buyer decision criteria, never repeat the same sentence structure across sections, do not mention other domains or platforms.
+Site-verified facts (use only these; NEVER invent other standards, certificate numbers, test reports or specifications): ${JSON.stringify(verifiedFacts)}.`;
+      const resp = await ai.chat({ task: 'draft', system: 'Return only valid JSON. No markdown.', user: prompt, json: true, maxTokens: 2600 });
+      if (Array.isArray(resp.blocks) && resp.blocks.length) {
+        content = {
+          blocks: resp.blocks,
+          faqs: Array.isArray(resp.faqs) ? resp.faqs : [],
+          links: localContent(page, cfg, allPages, index).links,
+          wordCount: resp.blocks.reduce((n, b) => n + String(b.p || '').split(/\s+/).length, 0)
+        };
+        engine = 'ai';
+      }
+    } catch (err) {
+      log({ level: 'warn', scope: 'content', targetId: page.site_id, action: 'draft.ai.fail', message: `AI 初稿失败，回退本地引擎: ${err.message}` });
+    }
+  }
+  if (!content) content = localContent(page, cfg, allPages, index);
+
+  const draftPageRow = { ...page, content_json: JSON.stringify(content) };
+  const html = renderPageHtml(profile, cfg, { page: draftPageRow, pagePath: page.path, cfg, profile, leadEndpoint: getSettingValue('lead_endpoint', '') });
+  const audit = auditFiles([{ path: 'page.html', content: html }], [{ path: page.path, bytes: Buffer.byteLength(html) }], profile);
+  const sim = checkPage({ siteId: site.id, pageId: page.id, html });
+  const fullArticleHtml = String(html.match(/<article[^>]*>([\s\S]*?)<\/article>/i)?.[1] || '');
+  const articleHtml = fullArticleHtml.replace(/<(table|ul|details)[^>]*>[\s\S]*?<\/\1>/gi, ' ');
+  const articleText = articleHtml.replace(/<[^>]+>/g, ' ').replace(/&[a-z#0-9]+;/gi, ' ');
+  const factText = fullArticleHtml.replace(/<[^>]+>/g, ' ').replace(/&[a-z#0-9]+;/gi, ' ');
+  const langCheck = i18n.checkLanguageConsistency(articleText, langCode);
+  const factCheck = factChecker.checkFacts({ siteId: site.id, pageType: page.page_type, productId: page.product_id, text: factText });
+  const qScore = qualityScore(page, html, content, audit);
+  const pass = sim.pass && audit.pass && langCheck.ok && qScore >= 60 && factCheck.passed;
+  const status = pass ? 'review' : 'failed';
+  const stamp = now();
+
+  run(`UPDATE pages SET content_json=?, status=?, similarity_score=?, quality_score=?, fact_check_json=?, design_profile_id=?, updated_at=? WHERE id=?`,
+    [JSON.stringify(content), status, sim.score, qScore, JSON.stringify(factCheck), profile.id, stamp, page.id]);
+  if (page.keyword_id) {
+    run('UPDATE keyword_clusters SET status=?, updated_at=? WHERE id=?', [pass ? 'drafted' : 'planned', stamp, page.keyword_id]);
+  }
+  if (pass) {
+    pruneFingerprints(site.id, page.id);
+    storeFingerprint({ siteId: site.id, pageId: page.id, scope: 'page', html });
+  }
+  log({ level: pass ? 'success' : 'warn', scope: 'content', targetId: site.id, action: 'page.draft',
+    message: `${page.path} 初稿${pass ? '完成' : '未通过质检'}（${engine}，语种 ${langName}，质量 ${qScore}，相似度 ${sim.score}，事实密度 ${factCheck.per100Words}/100词，${langCheck.ok ? '语种一致' : langCheck.reason}，${factCheck.passed ? '事实核验通过' : factCheck.warnings.join(';')}，${audit.pass ? '性能达标' : audit.violations.join(';')}）` });
+  return { pageId: page.id, path: page.path, status, engine, qualityScore: qScore, similarity: sim, audit, languageCheck: langCheck, factCheck };
+}
+
+function getSettingValue(key, fallback = '') {
+  const row = get('SELECT value FROM settings WHERE key=?', [key]);
+  return row ? row.value : fallback;
+}
+
+async function draftBatch(siteId, { limit = 20, useAi = true } = {}) {
+  const pages = all("SELECT id FROM pages WHERE site_id=? AND status IN ('planned','failed') ORDER BY created_at ASC LIMIT ?", [siteId, Math.min(200, Math.max(1, Number(limit) || 20))]);
+  const results = [];
+  for (const p of pages) results.push(await draftPage(p.id, { useAi }));
+  return {
+    siteId,
+    attempted: results.length,
+    passed: results.filter((r) => r.status === 'review').length,
+    failed: results.filter((r) => r.status === 'failed').length,
+    results
+  };
+}
+
+// ---------- 4. 审核流 ----------
+
+function reviewPages(siteId, { action = 'approve', pageIds = [], publish = false } = {}) {
+  if (!['approve', 'reject', 'publish'].includes(action)) throw new Error('无效的审核动作');
+  const ids = Array.isArray(pageIds) ? pageIds.filter(Boolean) : [];
+  const where = ids.length ? `AND id IN (${ids.map(() => '?').join(',')})` : '';
+  const params = [siteId, ...ids];
+  const rows = all(`SELECT * FROM pages WHERE site_id=? ${where}`, params);
+  const stamp = now();
+  let changed = 0;
+
+  for (const page of rows) {
+    if (action === 'approve' && page.status === 'review') {
+      run("UPDATE pages SET status='approved', updated_at=? WHERE id=?", [stamp, page.id]);
+      changed++;
+    } else if (action === 'reject' && ['review', 'approved'].includes(page.status)) {
+      run("UPDATE pages SET status='planned', similarity_score=0, quality_score=0, updated_at=? WHERE id=?", [stamp, page.id]);
+      if (page.keyword_id) run("UPDATE keyword_clusters SET status='planned', updated_at=? WHERE id=?", [stamp, page.keyword_id]);
+      pruneFingerprints(siteId, page.id);
+      changed++;
+    } else if ((action === 'publish' || (action === 'approve' && publish)) && ['review', 'approved', 'published'].includes(page.status)) {
+      run("UPDATE pages SET status='published', published_at=?, updated_at=? WHERE id=?", [stamp, stamp, page.id]);
+      if (page.keyword_id) run("UPDATE keyword_clusters SET status='published', updated_at=? WHERE id=?", [stamp, page.keyword_id]);
+      changed++;
+    }
+  }
+  syncPageCount(siteId);
+  log({ level: 'success', scope: 'content', targetId: siteId, action: `page.${action}`, message: `审核操作 ${action}：${changed}/${rows.length} 个页面` });
+  return { siteId, action, changed, total: rows.length, pageCount: syncPageCount(siteId) };
+}
+
+function contentStats(siteId) {
+  const byStatus = all('SELECT status, COUNT(*) AS n FROM pages WHERE site_id=? GROUP BY status', [siteId]);
+  const out = { planned: 0, review: 0, approved: 0, published: 0, failed: 0, total: 0, keywords: 0, avgSimilarity: 0, avgQuality: 0 };
+  for (const r of byStatus) { out[r.status] = r.n; out.total += r.n; }
+  out.keywords = countBy('SELECT COUNT(*) AS n FROM keyword_clusters WHERE site_id=?', [siteId]);
+  const avg = get('SELECT AVG(similarity_score) AS s, AVG(quality_score) AS q FROM pages WHERE site_id=? AND status IN (\'review\',\'approved\',\'published\')', [siteId]);
+  out.avgSimilarity = Number((avg.s || 0).toFixed(3));
+  out.avgQuality = Number((avg.q || 0).toFixed(1));
+  return out;
+}
+
+module.exports = {
+  expandKeywords, buildSitemap, draftPage, draftBatch, reviewPages, contentStats,
+  syncPageCount, localKeywords, localOutline, pathForKeyword
+};

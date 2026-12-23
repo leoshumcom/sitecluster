@@ -1,0 +1,15 @@
+# 用法：CLUSTER_DOMAIN=cluster.example.com caddy run --config deploy/Caddyfile
+# 或由 setup.sh 写入 /etc/caddy/Caddyfile
+{$CLUSTER_DOMAIN} {
+    encode zstd gzip
+    reverse_proxy 127.0.0.1:8787 {
+        header_up X-Forwarded-Proto {scheme}
+        header_up X-Forwarded-For {remote_host}
+    }
+    log {
+        output file /var/log/caddy/site-cluster.log {
+            roll_size 10mb
+            roll_keep 5
+        }
+    }
+}

@@ -1,0 +1,20 @@
+{
+  "name": "b2b-site-cluster-console",
+  "version": "1.0.0",
+  "description": "B端独立站站群统一管理系统：多域名 + 多 Cloudflare 账户 + Pages 自动部署",
+  "private": true,
+  "type": "commonjs",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "start": "node --no-warnings=ExperimentalWarning server/index.js",
+    "dev": "node --no-warnings=ExperimentalWarning --watch server/index.js",
+    "seed": "node --no-warnings=ExperimentalWarning scripts/seed-demo.js",
+    "test": "node --no-warnings=ExperimentalWarning --test tests/*.test.js",
+    "verify": "node --no-warnings=ExperimentalWarning scripts/verify.js"
+  },
+  "dependencies": {
+    "sharp": "^0.35.6"
+  }
+}
