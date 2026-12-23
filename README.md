@@ -184,3 +184,7 @@ cat /opt/site-cluster/.env   # 查看并修改管理员密码
 - 删除站点不会自动删除 Cloudflare 上的 Pages 项目与 DNS 记录，避免误删线上资源；如需彻底清理请在 Cloudflare 侧操作。
 - 备份 `data/cluster.db` 与 `data/.master.key`、`data/.session.key`（或对应环境变量）才能恢复加密的 Token、AI Key 与会话。
 - 技术层面降低站群指纹只能减少「一眼批量判定」风险，不能规避 Google 对 scaled content abuse 的政策；单站 50 万曝光的达成依赖内容质量、关键词需求、外链与时间。
+
+## 许可证
+
+Apache-2.0，见 [`LICENSE`](./LICENSE) 与 [`NOTICE`](./NOTICE)。允许商用、修改与闭源分发，包含明确的专利授权及专利报复条款。生产版私有业务资产与运行数据不在本仓库中，见 `AGENTS.md` 第 7 节双仓库发布模型。

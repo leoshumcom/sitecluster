@@ -1,0 +1,10 @@
+SiteCluster · B端独立站站群统一管理系统
+Copyright 2026 SiteCluster Contributors
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+第三方组件归属声明：
+- sharp (https://github.com/lovell/sharp) — Apache-2.0
+- 其余运行时与构建依赖的完整清单见 package.json 与 package-lock.json。
+
+开源仓库仅包含通用引擎、演示数据与文档；生产版业务资产（private/）与运行数据（data/）不在本仓库中。
