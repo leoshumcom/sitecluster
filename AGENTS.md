@@ -5,7 +5,7 @@
 
 ## 1. 项目定位
 
-同一家公司的多商标外贸 B2B 独立站站群：10–20 个头部站，3–5 个 Cloudflare 账户分散风控，单控制台统一管理，一站一语种，建站锁定。目标单站月曝光 50 万 / 点击 5000。不做客户多租户、不做 RBAC、不做站内多语言。
+同一家公司的多商标外贸 B2B 独立站站群：10–20 个头部站，3–5 个 Cloudflare 账户分散部署，单控制台统一管理，一站一语种，建站锁定。不做客户多租户、不做 RBAC、不做站内多语言。
 
 技术栈：Node.js >= 22.5、`node:sqlite`、零第三方运行时依赖（唯一原生依赖 `sharp`）、Cloudflare v4 REST + Pages Direct Upload、BLAKE3 差量上传。前端 `public/` 为原生 HTML/CSS/JS，0 构建步骤。服务默认 `http://127.0.0.1:8787`。
 
@@ -15,7 +15,7 @@
 |---|---|---|
 | 负载分配 | `load_score = page_count + site_count * 50` | `server/deployer.js` |
 | 首页预算 | HTML <= 8192 B，CSS <= 4096 B，内容页 <= 24576 B，0 JS，0 外部阻塞请求 | `server/site-generator.js` (`auditFiles`) |
-| 反指纹 | 6 套 DOM 骨架、per-site class/CSS 变量前缀、双层相似度：跨站 <= 0.72，站内 `<article>` 正文 < 0.80 | `server/design.js`, `server/similarity.js` |
+| 站点差异化 | 6 套 DOM 骨架、per-site class/CSS 变量前缀、双层相似度：跨站 <= 0.72，站内 `<article>` 正文 < 0.80 | `server/design.js`, `server/similarity.js` |
 | 语种 | 10 语种固定集合；建站时选定、创建后锁定；阿语 RTL；无 AI Key 时非英语正文判 failed | `server/i18n.js`, `server/content-pipeline.js`, `server/api.js` |
 | 产品主数据 | 同 SKU 参数全局唯一，不得编两套；差异化只允许事实切面、独立证据页、内链上下文、每站图片配方 | `server/products.js`, `server/site-generator.js` |
 | 事实核验 | 事实密度 >= 1/100 词；数值/标准号/认证编号/材料牌号必须对账主数据与证据条目 | `server/fact-check.js`, `server/evidence.js` |
