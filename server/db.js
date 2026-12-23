@@ -223,6 +223,7 @@ CREATE TABLE IF NOT EXISTS ai_providers (
   model TEXT NOT NULL DEFAULT '',
   api_key_enc TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','disabled','error')),
+  kind TEXT NOT NULL DEFAULT 'text' CHECK(kind IN ('text','image')),
   is_default INTEGER NOT NULL DEFAULT 0,
   last_test_at TEXT,
   last_error TEXT DEFAULT '',
@@ -423,6 +424,9 @@ ensureColumn('image_recipes', 'camera', "TEXT NOT NULL DEFAULT 'center'");
 ensureColumn('image_recipes', 'angle_deg', "REAL NOT NULL DEFAULT 0");
 ensureColumn('image_recipes', 'overlay_opacity', "REAL NOT NULL DEFAULT 0.18");
 ensureColumn('image_recipes', 'shadow', "INTEGER NOT NULL DEFAULT 0");
+ensureColumn('ai_providers', 'kind', "TEXT NOT NULL DEFAULT 'text' CHECK(kind IN ('text','image'))");
+ensureColumn('image_recipes', 'ai_enabled', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('image_recipes', 'ai_prompt', "TEXT NOT NULL DEFAULT ''");
 // 兼容历史站点：把 config_json.lang 同步到一级字段
 for (const s of all('SELECT id, config_json FROM sites')) {
   try {

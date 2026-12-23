@@ -4,8 +4,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const sharp = require('sharp');
-const { all, get, run, now } = require('./db');
+const { all, get, run, now, log } = require('./db');
 const { sha } = require('./crawler');
+const ai = require('./ai');
 
 const { DATA_DIR } = require('./paths');
 const CACHE_DIR = path.join(DATA_DIR, 'media', 'cache');
@@ -54,7 +55,7 @@ function ensureRecipe(siteId) {
 
 function updateRecipe(siteId, patch = {}) {
   const current = ensureRecipe(siteId);
-  const allowed = ['name', 'bg', 'ratio', 'fit', 'offset_x', 'offset_y', 'zoom', 'tone', 'quality', 'max_width', 'format', 'enabled', 'watermark_box_json', 'scene', 'camera', 'angle_deg', 'overlay_opacity', 'shadow'];
+  const allowed = ['name', 'bg', 'ratio', 'fit', 'offset_x', 'offset_y', 'zoom', 'tone', 'quality', 'max_width', 'format', 'enabled', 'watermark_box_json', 'scene', 'camera', 'angle_deg', 'overlay_opacity', 'shadow', 'ai_enabled', 'ai_prompt'];
   const fields = [];
   const values = [];
   for (const key of allowed) {
@@ -70,6 +71,8 @@ function updateRecipe(siteId, patch = {}) {
     if (key === 'angle_deg') patch[key] = Math.max(-3, Math.min(3, Number(patch[key]) || 0));
     if (key === 'overlay_opacity') patch[key] = Math.max(0.05, Math.min(0.6, Number(patch[key]) || 0.18));
     if (key === 'shadow') patch[key] = patch[key] ? 1 : 0;
+    if (key === 'ai_enabled') patch[key] = patch[key] ? 1 : 0;
+    if (key === 'ai_prompt') patch[key] = String(patch[key] || '').trim().slice(0, 2000);
     fields.push(`${key}=?`);
     values.push(patch[key]);
   }
@@ -292,6 +295,13 @@ async function downloadSource(url, opts = {}) {
   }
 }
 
+function buildImagePrompt(recipe, product) {
+  const base = String(recipe.ai_prompt || '').trim()
+    || 'Remove any logo, watermark or brand text; keep the exact product shape, proportions and surface finish unchanged; render a clean professional B2B product photograph.';
+  const scene = `${recipe.scene || 'studio'} background, ${recipe.camera || 'center'} camera framing`;
+  return `${base} Scene: ${scene}. Product: ${product.title || product.sku || ''}. Do not add text, logos or watermarks.`;
+}
+
 async function generateForProduct(product, siteId, opts = {}) {
   const recipe = ensureRecipe(siteId);
   if (!recipe.enabled) return [];
@@ -305,19 +315,33 @@ async function generateForProduct(product, siteId, opts = {}) {
     const url = urls[i];
     try {
       const source = await downloadSource(url, opts);
-      const rendered = await renderVariant(source, recipe);
+      let input = source;
+      let engine = 'sharp';
+      let aiError = '';
+      if (recipe.ai_enabled) {
+        try {
+          const generated = await ai.generateImage({ prompt: buildImagePrompt(recipe, product), sourceBuffer: source });
+          input = generated;
+          engine = 'ai+sharp';
+        } catch (e) {
+          aiError = String(e.message).slice(0, 240);
+          log({ level: 'warn', scope: 'image', targetId: siteId, action: 'image.ai.fallback', message: `图片模型调用失败，回退确定性 sharp：${aiError}` });
+        }
+      }
+      const rendered = await renderVariant(input, recipe);
       const phash = await perceptualHash(rendered.buffer);
       const relPath = `assets/products/${safeSlug(product.sku)}-${i + 1}.webp`;
       fs.writeFileSync(path.join(outDir, `${safeSlug(product.sku)}-${i + 1}.webp`), rendered.buffer);
       const alt = `${product.title}${product.category ? ' - ' + product.category : ''}`.slice(0, 140);
       run(`INSERT INTO product_images
              (id, product_id, site_id, recipe_id, source_url, rel_path, width, height, bytes, phash, alt, engine, status, error, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'sharp', 'ready', '', ?, ?)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ready', '', ?, ?)
            ON CONFLICT(product_id, site_id, source_url) DO UPDATE SET
              recipe_id=excluded.recipe_id, rel_path=excluded.rel_path, width=excluded.width, height=excluded.height,
-             bytes=excluded.bytes, phash=excluded.phash, alt=excluded.alt, status='ready', error='', updated_at=excluded.updated_at`,
+             bytes=excluded.bytes, phash=excluded.phash, alt=excluded.alt, engine=excluded.engine, status='ready', error='', updated_at=excluded.updated_at`,
         ['pimg_' + crypto.randomBytes(6).toString('hex'), product.id, siteId, recipe.id, url, relPath,
-          rendered.width, rendered.height, rendered.bytes, phash, alt, stamp, stamp]);
+          rendered.width, rendered.height, rendered.bytes, phash, alt, engine, stamp, stamp]);
+      if (aiError) run('UPDATE product_images SET error=? WHERE product_id=? AND site_id=? AND source_url=?', [aiError, product.id, siteId, url]);
       results.push(get('SELECT * FROM product_images WHERE product_id=? AND site_id=? AND source_url=?', [product.id, siteId, url]));
     } catch (e) {
       run(`INSERT INTO product_images

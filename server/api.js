@@ -334,7 +334,12 @@ async function handleApi(req, res, url, preloadedBody) {
 
   // --- Batch 2: AI 模型路由 / 内容工厂 / 设计指纹 / GSC 闭环 ---
   if (path === '/api/ai/providers' && method === 'GET') {
-    return json(res, { items: ai.listProviders(), routes: ai.getRoutes(), configured: ai.hasConfiguredProvider() });
+    return json(res, {
+      items: ai.listProviders(),
+      routes: ai.getRoutes(),
+      configured: ai.hasConfiguredProvider('text'),
+      imageConfigured: ai.hasConfiguredProvider('image')
+    });
   }
   if (path === '/api/ai/providers' && method === 'POST') {
     return json(res, { item: ai.saveProvider(body) });
@@ -655,7 +660,12 @@ async function handleApi(req, res, url, preloadedBody) {
   }
   if (path === '/api/image-recipes' && method === 'GET') {
     for (const s of all('SELECT id FROM sites')) images.ensureRecipe(s.id);
-    return json(res, { items: images.listRecipes(), variants: images.variantReport(), pool: images.RECIPE_POOL, scenes: images.SCENES, cameras: images.CAMERAS });
+    const imageProvider = ai.resolveProvider('image', 'image');
+    return json(res, {
+      items: images.listRecipes(), variants: images.variantReport(),
+      pool: images.RECIPE_POOL, scenes: images.SCENES, cameras: images.CAMERAS,
+      imageProvider: imageProvider ? { id: imageProvider.id, name: imageProvider.name, model: imageProvider.model } : null
+    });
   }
   if (seg[0] === 'image-recipes' && seg.length === 2 && method === 'PATCH') {
     try { return json(res, { recipe: images.updateRecipe(seg[1], body) }); }

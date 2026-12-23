@@ -95,7 +95,7 @@ const VIEWS = {
   design: { title: '设计指纹', sub: '每站独立骨架、类名前缀与 URL 形态，附带性能门禁与相似度审计', actions: `<button class="btn" data-act="refresh">刷新</button>` },
   gsc: { title: 'GSC 效果闭环', sub: '按关键词簇聚合曝光/点击/排名，自动产出优化动作', actions: `<button class="btn" data-act="refresh">刷新</button>` },
   leads: { title: '统一线索收件箱', sub: '全站表单直连接收 · 去重与反垃圾 · 跟进状态 · CSV 导出 · 站点维度转化', actions: `<button class="btn" data-act="lead-simulate">模拟提交</button><button class="btn btn-primary" data-act="lead-export">导出 CSV</button>` },
-  ai: { title: 'AI 模型路由', sub: '配置供应商 Key 即启用真实扩词与初稿生成；未配置时自动使用本地确定性引擎', actions: `<button class="btn btn-primary" data-act="new-ai">+ 新增供应商</button>` },
+  ai: { title: 'AI 模型路由', sub: '区分文本模型与图片模型：文本模型用于扩词/初稿/质检，图片模型用于产品图片处理；任意模型均可删除', actions: `<button class="btn btn-primary" data-act="new-ai">+ 新增模型</button>` },
   tasks: { title: '任务队列', sub: '持久化调度 · 按账户限流 · 失败自动重试', actions: `<button class="btn" data-act="refresh">刷新</button>` },
   ops: { title: '定时巡检', sub: '健康巡检、NS 自动校验、账户 Token 校验与 GSC 自动拉取', actions: `<button class="btn" data-act="refresh">刷新</button>` },
   deployments: { title: '部署记录', sub: '每次生成的静态资源、Pages 发布与 DNS 同步记录', actions: `<button class="btn" data-act="refresh">刷新</button>` },
@@ -723,20 +723,24 @@ async function renderAi() {
   const r = await api('/api/ai/providers');
   state.aiProviders = r.items;
   state.aiRoutes = r.routes;
-  const routeLabels = { expand: '扩词', outline: '页面大纲', draft: '逐页初稿', qa: '质量审核' };
+  const routeLabels = { expand: '扩词（文本）', outline: '页面大纲（文本）', draft: '逐页初稿（文本）', qa: '质量审核（文本）', image: '产品图片处理（图片）' };
   $('#content').innerHTML = `
-    <div class="callout">${r.configured ? '已配置可用模型 Key，内容工厂将调用真实 AI。' : '当前未配置可用 Key：扩词、大纲与初稿自动使用本地确定性引擎，全流程可先跑通；填入任一供应商 Key 即可切换真实生成。'} API Key 使用 AES-256-GCM 加密存储，前端仅显示掩码。</div>
-    <div class="card"><div class="card-head"><h2>任务路由</h2><small>按任务类型指派不同模型，留空则使用默认供应商</small></div><div class="card-body">
+    <div class="callout">文本模型：${r.configured ? '已配置可用 Key，内容工厂调用真实 AI' : '未配置 Key，自动使用本地确定性引擎'} · 图片模型：${r.imageConfigured ? '已配置可用 Key，配方启用 AI 增强后用于产品图片处理' : '未配置 Key，产品图片走确定性 sharp 配方'}。任意模型（含预设）均可删除；API Key 使用 AES-256-GCM 加密存储，前端仅显示掩码。</div>
+    <div class="card"><div class="card-head"><h2>任务路由</h2><small>文本任务仅可选文本模型，产品图片处理仅可选图片模型；留空则使用同类默认模型</small></div><div class="card-body">
       <div class="toolbar-group" style="flex-wrap:wrap">
-        ${Object.keys(routeLabels).map((k) => `<div class="field" style="min-width:180px"><label>${routeLabels[k]}</label>
+        ${Object.keys(routeLabels).map((k) => {
+          const expected = k === 'image' ? 'image' : 'text';
+          const opts = r.items.filter((p) => (p.kind || 'text') === expected);
+          return `<div class="field" style="min-width:180px"><label>${routeLabels[k]}</label>
           <select class="select input-sm" data-act="ai-route" data-route="${k}" id="route_${k}">
-            <option value="">跟随默认</option>
-            ${r.items.map((p) => `<option value="${p.id}" ${state.aiRoutes[k] === p.id ? 'selected' : ''}>${esc(p.name)} (${esc(p.model || '未设模型')})</option>`).join('')}
-          </select></div>`).join('')}
+            <option value="">跟随同类默认</option>
+            ${opts.map((p) => `<option value="${p.id}" ${state.aiRoutes[k] === p.id ? 'selected' : ''}>${esc(p.name)} (${esc(p.model || '未设模型')})</option>`).join('')}
+          </select></div>`;
+        }).join('')}
       </div>
     </div></div>
     <div class="account-grid">${r.items.map((p) => `<div class="card account-card">
-      <div class="account-top"><div><h3>${esc(p.name)} ${p.is_default ? badge('ok', 'plain') : ''}</h3><p>${esc(p.vendor)} · ${esc(p.model || '未设模型')}</p></div>${badge(p.status)}</div>
+      <div class="account-top"><div><h3>${esc(p.name)} ${p.is_default ? badge('ok', 'plain') : ''}</h3><p>${p.kind === 'image' ? '<span class="badge info">图片模型</span>' : '<span class="badge ok">文本模型</span>'} · ${esc(p.vendor)} · ${esc(p.model || '未设模型')}</p></div>${badge(p.status)}</div>
       <div class="kv">
         <div><small>Base URL</small><strong class="mono" style="font-size:11px">${esc(p.base_url || '—')}</strong></div>
         <div><small>API Key</small><strong class="mono">${p.has_key ? esc(p.key_masked) : '未配置'}</strong></div>
@@ -746,7 +750,7 @@ async function renderAi() {
       <div class="card-actions">
         <button class="btn btn-sm btn-primary" data-act="ai-edit" data-id="${p.id}">配置</button>
         <button class="btn btn-sm" data-act="ai-test" data-id="${p.id}">测试连接</button>
-        ${!['deepseek', 'qwen', 'doubao', 'openai', 'claude'].includes(p.id) ? `<button class="btn btn-sm btn-danger" data-act="ai-del" data-id="${p.id}">删除</button>` : ''}
+        <button class="btn btn-sm btn-danger" data-act="ai-del" data-id="${p.id}">删除</button>
       </div>
     </div>`).join('')}</div>`;
   document.querySelectorAll('[data-act="ai-route"]').forEach((el) => el.addEventListener('change', async (e) => {
@@ -757,19 +761,26 @@ async function renderAi() {
 
 function aiProviderForm(provider = null) {
   const p = provider || {};
-  modal(p.id ? `配置 AI 供应商 · ${p.name}` : '新增 AI 供应商', `
+  const kind = p.kind || 'text';
+  modal(p.id ? `配置 AI 模型 · ${p.name}` : '新增 AI 模型', `
     <form id="aiForm" class="form-grid">
       <div class="field-row">
-        <div class="field"><label>名称 *</label><input class="input" name="name" required value="${esc(p.name || '')}" placeholder="例如：DeepSeek"></div>
-        <div class="field"><label>协议</label><select class="select" name="vendor">
-          <option value="openai-compatible" ${p.vendor !== 'anthropic' ? 'selected' : ''}>OpenAI 兼容</option>
-          <option value="anthropic" ${p.vendor === 'anthropic' ? 'selected' : ''}>Anthropic Messages</option>
+        <div class="field"><label>名称 *</label><input class="input" name="name" required value="${esc(p.name || '')}" placeholder="例如：DeepSeek / 豆包 Seedream"></div>
+        <div class="field"><label>模型类型</label><select class="select" name="kind">
+          <option value="text" ${kind === 'text' ? 'selected' : ''}>文本模型（扩词 / 初稿 / 质检）</option>
+          <option value="image" ${kind === 'image' ? 'selected' : ''}>图片模型（产品图片处理）</option>
         </select></div>
       </div>
-      <div class="field"><label>Base URL</label><input class="input" name="baseUrl" value="${esc(p.base_url || '')}" placeholder="https://api.deepseek.com/v1"></div>
-      <div class="field"><label>模型名</label><input class="input" name="model" value="${esc(p.model || '')}" placeholder="deepseek-chat"></div>
-      <div class="field"><label>API Key</label><input class="input" name="apiKey" type="password" placeholder="${p.has_key ? '留空保持当前 Key（' + esc(p.key_masked) + '）' : '粘贴 API Key'}"></div>
-      <label class="radio-card" style="display:flex;gap:10px;align-items:center"><input type="checkbox" name="isDefault" ${p.is_default ? 'checked' : ''}><span><strong>设为默认供应商</strong><br><small>未单独指定路由的任务走默认</small></span></label>
+      <div class="field-row">
+        <div class="field"><label>协议</label><select class="select" name="vendor">
+          <option value="openai-compatible" ${p.vendor !== 'anthropic' ? 'selected' : ''}>OpenAI 兼容（含 images/generations、images/edits）</option>
+          <option value="anthropic" ${p.vendor === 'anthropic' ? 'selected' : ''}>Anthropic Messages（仅文本）</option>
+        </select></div>
+        <div class="field"><label>API Key</label><input class="input" name="apiKey" type="password" placeholder="${p.has_key ? '留空保持当前 Key（' + esc(p.key_masked) + '）' : '粘贴 API Key'}"></div>
+      </div>
+      <div class="field"><label>Base URL</label><input class="input" name="baseUrl" value="${esc(p.base_url || '')}" placeholder="https://api.openai.com/v1"></div>
+      <div class="field"><label>模型名</label><input class="input" name="model" value="${esc(p.model || '')}" placeholder="${kind === 'image' ? 'gpt-image-1 / doubao-seedream-3-0-t2i-250415' : 'deepseek-chat'}"></div>
+      <label class="radio-card" style="display:flex;gap:10px;align-items:center"><input type="checkbox" name="isDefault" ${p.is_default ? 'checked' : ''}><span><strong>设为同类默认模型</strong><br><small>该类型下未单独指定路由的任务走默认</small></span></label>
     </form>`, `
     <button class="btn" data-act="close-modal">取消</button>
     <button class="btn btn-primary" data-act="save-ai" data-id="${p.id || ''}">保存</button>`);
@@ -1102,8 +1113,9 @@ async function renderProducts() {
         ${list.items.map((p) => `<tr><td><code>${esc(p.sku)}</code></td><td><strong>${esc(p.title)}</strong><div class="muted" style="font-size:11px">${esc((p.summary || '').slice(0, 70))}</div></td><td>${esc(p.category || '—')}</td><td>${Object.keys(p.specs || {}).length}</td><td>${(p.image_urls || []).length}</td><td>${(p.keywords || []).length}</td><td><button class="btn btn-xs" data-act="map-product" data-id="${esc(p.id)}">映射到站点</button></td></tr>`).join('')}
       </tbody></table></div>` : `<div class="card-body muted">暂无产品。添加采集源或导入 CSV 后显示。</div>`}
     </div>
-    <div class="card"><div class="card-head"><h2>每站图片配方</h2><small>背景、比例、构图与压缩按站固定，确定性生成，跨站不撞图</small></div>
-      <div class="table-wrap"><table><thead><tr><th>站点</th><th>配方</th><th>背景</th><th>比例</th><th>缩放/偏移</th><th>色调</th><th>质量</th><th>变体</th><th>操作</th></tr></thead><tbody>
+    <div class="card"><div class="card-head"><h2>每站图片配方</h2><small>背景、比例、构图与压缩按站固定，确定性生成，跨站不撞图；可选启用「AI 模型」中的图片模型做场景重绘与去 logo，再由 sharp 按配方定稿</small></div>
+      <div class="card-body"><div class="hint">当前图片模型：${recipes.imageProvider ? `<strong>${esc(recipes.imageProvider.name)}</strong> (${esc(recipes.imageProvider.model)})` : '未配置（可在「AI 模型」新增图片模型；未配置时启用 AI 增强会自动回退 sharp）'}</div></div>
+      <div class="table-wrap"><table><thead><tr><th>站点</th><th>配方</th><th>背景</th><th>比例</th><th>缩放/偏移</th><th>色调</th><th>质量</th><th>AI 增强</th><th>变体</th><th>操作</th></tr></thead><tbody>
         ${recipes.items.map((r) => `<tr>
           <td><strong>${esc(r.site_name)}</strong><div class="muted" style="font-size:11px">${esc(r.site_domain)}</div></td>
           <td>${esc(r.name)} <small class="muted">v${r.version}</small></td>
@@ -1112,6 +1124,7 @@ async function renderProducts() {
           <td>${Number(r.zoom).toFixed(2)} / ${Number(r.offset_x).toFixed(2)},${Number(r.offset_y).toFixed(2)}</td>
           <td>${esc(r.tone)}</td>
           <td>${r.quality}</td>
+          <td>${r.ai_enabled ? '<span class="badge info">开启</span>' : '<span class="muted">关闭</span>'}</td>
           <td>${bySite[r.site_id]?.count ?? 0} <small class="muted">${bySite[r.site_id]?.avgBytes ? Math.round(bySite[r.site_id].avgBytes / 1024) + ' KB' : ''}</small></td>
           <td><button class="btn btn-xs" data-act="recipe-edit" data-id="${esc(r.site_id)}">编辑</button> <button class="btn btn-xs btn-primary" data-act="recipe-generate" data-id="${esc(r.site_id)}">生成图片</button></td>
         </tr>`).join('')}
@@ -1140,8 +1153,10 @@ function recipeForm(siteId) {
         <label>拍摄角度 (-3~3°)<input class="input" type="number" step="0.5" name="angle_deg" value="${r.angle_deg ?? 0}"></label>
         <label>底纹强度 (0.05–0.6)<input class="input" type="number" step="0.02" name="overlay_opacity" value="${r.overlay_opacity ?? 0.18}"></label>
         <label>底部投影<select class="select" name="shadow"><option value="0" ${!r.shadow ? 'selected' : ''}>关闭</option><option value="1" ${r.shadow ? 'selected' : ''}>开启</option></select></label>
+        <label>图片模型增强<select class="select" name="ai_enabled"><option value="0" ${!r.ai_enabled ? 'selected' : ''}>关闭（纯 sharp）</option><option value="1" ${r.ai_enabled ? 'selected' : ''}>开启（图片模型重绘 + sharp 定稿）</option></select></label>
       </div>
-      <div class="hint" style="margin-top:10px">场景底纹与镜头构图由 sharp 确定性合成，无需 AI 生图；拍角不超过 ±3° 以保持产品真实外观。覆盖自有图片固定位置的旧 logo/水印：可在数据库 image_recipes.watermark_box_json 配置 {"left":x,"top":y,"width":w,"height":h}。修改配方后点「生成图片」重跑该站变体，再部署即可通过 BLAKE3 差量只上传变化的图片。</div>
+      <div class="field" style="margin-top:10px"><label>图片模型提示词（可选）</label><textarea class="textarea" name="ai_prompt" rows="3" placeholder="留空使用默认：去 logo/去水印、保持产品外形与材质不变、生成干净 B2B 产品图">${esc(r.ai_prompt || '')}</textarea></div>
+      <div class="hint" style="margin-top:10px">默认由 sharp 按配方确定性合成，无需 AI 生图；开启「图片模型增强」后，先调用「AI 模型」中配置的产品图片模型（images/edits 去 logo/水印与场景重绘），再由 sharp 按裁切、构图、缩放、角度与 WebP 质量定稿。未配置图片模型或调用失败时自动回退 sharp，不阻断批处理。覆盖自有图片固定位置的旧 logo/水印：可在数据库 image_recipes.watermark_box_json 配置 {"left":x,"top":y,"width":w,"height":h}。修改配方后点「生成图片」重跑该站变体，再部署即可通过 BLAKE3 差量只上传变化的图片。</div>
     </form>`, `<button class="btn btn-primary" data-act="recipe-save" data-id="${esc(siteId)}">保存配方</button>`);
 }
 
@@ -1246,6 +1261,7 @@ async function runAction(btn) {
       f.zoom = Number(f.zoom); f.offset_x = Number(f.offset_x); f.offset_y = Number(f.offset_y);
       f.quality = Number(f.quality); f.max_width = Number(f.max_width);
       f.angle_deg = Number(f.angle_deg); f.overlay_opacity = Number(f.overlay_opacity); f.shadow = Number(f.shadow);
+      f.ai_enabled = Number(f.ai_enabled);
       await api(`/api/image-recipes/${encodeURIComponent(id)}`, { method: 'PATCH', body: f });
       closeModal();
       toast('配方已保存，请重新生成图片并部署', 'ok');
@@ -1395,11 +1411,11 @@ async function runAction(btn) {
     if (act === 'save-ai') {
       const f = Object.fromEntries(new FormData($('#aiForm')));
       const payload = {
-        name: f.name, vendor: f.vendor, baseUrl: f.baseUrl, model: f.model,
+        name: f.name, kind: f.kind, vendor: f.vendor, baseUrl: f.baseUrl, model: f.model,
         apiKey: f.apiKey || undefined, isDefault: Boolean(f.isDefault)
       };
       await api(id ? `/api/ai/providers/${id}` : '/api/ai/providers', { method: id ? 'PATCH' : 'POST', body: payload });
-      closeModal(); toast('AI 供应商已保存', 'ok'); return render();
+      closeModal(); toast('AI 模型已保存', 'ok'); return render();
     }
     if (act === 'ai-test') {
       btn.disabled = true; btn.textContent = '测试中...';
@@ -1408,7 +1424,7 @@ async function runAction(btn) {
       return render();
     }
     if (act === 'ai-del') {
-      if (!confirm('确认删除该 AI 供应商？')) return;
+      if (!confirm('确认删除该 AI 模型？相关任务路由将自动清空。')) return;
       await api(`/api/ai/providers/${id}`, { method: 'DELETE' });
       toast('已删除', 'ok'); return render();
     }
