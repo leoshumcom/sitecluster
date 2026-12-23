@@ -87,6 +87,8 @@ CLUSTER_DATA_DIR="D:/Ai工作区/B端站群系统/.agent/<代理名>/data" PORT=
 - 修改 `data/.master.key` / `.session.key` / `.admin_password`
 - 向外部 AI 服务发送真实业务数据或上传真实产品图片
 
+**凭据落盘红线**：禁止把真实密码、Token、密钥写进任何被 Git 跟踪的文件（含 `deploy/cluster.service`、`README.md`、`AGENTS.md`、`public/`）。生产密钥只允许放在 `data/` 或未被跟踪的 `.env` 中，通过 `EnvironmentFile` 引入。
+
 ## 5. 建议分工
 
 | 代理 | 适合承担 | 不建议承担 |
