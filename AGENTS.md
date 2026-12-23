@@ -103,3 +103,23 @@ CLUSTER_DATA_DIR="D:/Ai工作区/B端站群系统/.agent/<代理名>/data" PORT=
 演示库包含演示站点与队列记录，**尚无真实 Cloudflare 账户上线、无线索、无 GSC 数据**。
 真实上线只缺用户提供的：Cloudflare Token、GSC 凭据、AI Key、自有产品站 URL/CSV、实拍图。
 不要把这些缺失当成 bug 去"修"，也不要造假的 Token 或凭据填进系统。
+
+## 7. 双仓库发布模型（开源版 / 生产版）
+
+采用「一套引擎、两个仓库、开源为上游」，**禁止维护两份分叉代码**。
+
+- **开源版（Public，upstream）**：通用引擎 + 演示数据 + 文档 + 36 项测试 + 本契约。是唯一代码真相源，所有 `server/`、`public/`、`tests/` 的通用功能只在这里开发。
+- **生产版（Private，downstream）**：以开源版为 upstream，只叠加 `private/` 目录的业务资产——真实站点清单、域名、品牌主体、E-E-A-T 证据文案、关键词库、产品 CSV、实拍原图、生产部署清单。核心代码一律合并上游获得，**不在私有仓库改 `server/` 或 `public/`**。
+- **生产数据永不进任何仓库**：真实 DB、`.master.key`、`.session.key`、`.admin_password`、Cloudflare Token、GSC 凭据、线索数据始终留在 VPS 的 `data/`，由 `deploy/backup.sh` 单独备份。
+
+私有仓库初始化与同步：
+
+```bash
+git remote add upstream <开源仓库URL>
+git fetch upstream && git merge upstream/main   # 每次上游更新后执行
+```
+
+防误推：
+- 开源版 `.gitignore` 排除 `private/`；私有仓库需移除该行以版本化 `private/`，但必须保留 `data/` 与 `.env` 排除。
+- 推送到开源仓库前执行 `git status --short` 和 `git ls-files | grep -E '(^data/|^.env$|private/)'`，第二条必须无输出。
+- 开源发布前补 `LICENSE`（MIT 或 Apache-2.0），并确认无真实域名、品牌、客户、Token、密钥。
