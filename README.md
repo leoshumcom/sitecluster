@@ -167,6 +167,17 @@ cat /opt/site-cluster/.env   # 查看并修改管理员密码
 - **图片场景与拍摄角度变体**：`image_recipes` 新增 `scene`（studio/grid/blueprint/workshop/warehouse/surface）、`camera`（center/closeup/wide/offset_left/offset_right/low/high）、`angle_deg`（±3°）、`overlay_opacity`、`shadow`。场景底纹与投影由 `sharp` 程序化合成，不依赖 AI 生图、不改变产品真实外观；10 套配方池对同一源图的 pHash 两两汉明距离最小 7（阈值 3），修正了此前 `hammingDistance` 只比较 32 位的缺陷。
 - **验证**：36 项单元测试全过（新增 `tests/batch7.test.js` 4 项，含 10 语种 × 6 骨架 + 证据页性能门禁遍历、事实核验拦截、10 套配方 pHash 区分与独立子进程 HTTP 端到端）。
 
+## 多 AI 协作维护（WorkBuddy / DeepSeek Harness / 豆包 / Codex）
+
+跨代理操作契约见 [`AGENTS.md`](./AGENTS.md)（`CLAUDE.md` 为快捷入口）。要点：
+
+- **版本控制**：已初始化 Git 基线；每代理每任务开 `agent/<代理名>/<任务>` 分支，禁止在 `main` 上并行改，合并前跑 `npm run verify`。
+- **运行态隔离**：`CLUSTER_DATA_DIR` 隔离 DB、密钥、密码与图片缓存，`PORT` 隔离监听端口；生产实例独占 `data/` 与 8787，任何代理不得在生产库跑测试或 seed。
+  ```bash
+  CLUSTER_DATA_DIR="D:/Ai工作区/B端站群系统/.agent/<代理名>/data" PORT=8791 npm start
+  ```
+- **人工审批**：真实 Cloudflare Token/域名/生产部署/删除站点/密钥修改必须人工确认，AI 只准备变更清单。
+
 ## 安全提醒
 
 - 默认只监听 `127.0.0.1`，生产环境通过 Caddy 反代对外提供 HTTPS，不要直接暴露 `0.0.0.0`。
