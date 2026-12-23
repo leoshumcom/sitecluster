@@ -4,10 +4,12 @@
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](./LICENSE)
 [![Node.js >= 22.5](https://img.shields.io/badge/Node.js-%3E%3D22.5-brightgreen.svg)](https://nodejs.org)
-[![Tests: 36 passing](https://img.shields.io/badge/tests-36%20passing-success.svg)](./tests)
+[![Tests: 51 passing](https://img.shields.io/badge/tests-51%20passing-success.svg)](./tests)
 [![Runtime deps: sharp only](https://img.shields.io/badge/runtime%20deps-sharp%20only-orange.svg)](./package.json)
 
 ![SiteCluster architecture](./docs/architecture.svg)
+
+![SiteCluster dashboard](./docs/console-overview.png)
 
 SiteCluster generates, deploys, and monitors a fleet of **static, fast, self-contained B2B web properties** from one dashboard. It handles multi-account Cloudflare Pages orchestration, BLAKE3 incremental uploads, strict HTML/CSS performance budgets, content quality gates, deterministic per-site image recipes, 10-locale generation, E-E-A-T evidence pages, fact checking, GSC analytics, and a unified lead inbox.
 
@@ -25,11 +27,12 @@ npm start
 # open http://127.0.0.1:8787
 ```
 
-First boot seeds a self-contained demo dataset (3 accounts, 9 sites, 4 industry templates, 30 keyword clusters, sample pages) and prints a generated admin password. Demo mode never calls the real Cloudflare API.
+First boot seeds a self-contained demo dataset (3 accounts, 9 sites, 10 B2B marketing templates, 30 keyword clusters, sample pages) and prints a generated admin password. Demo mode never calls the real Cloudflare API.
 
 ```bash
-npm test       # 36 unit + HTTP end-to-end tests on isolated temp DBs
-npm run verify # merge gate: invariants + full test suite
+npm test       # 51 unit + HTTP end-to-end tests on isolated temp DBs
+npm run verify # merge gate: invariants + tests + 60-template-layout / PSI browser audit
+npm run audit:layout # headless browser layout & PSI audit across 10 templates x 6 skeletons x 4 viewports
 ```
 
 ---
@@ -96,10 +99,10 @@ server/
   gsc.js, onboarding.js, scheduler.js, leads.js
   ai.js, auth.js, crypto.js, blake3.js
 public/           Zero-build vanilla HTML/CSS/JS dashboard
-tests/            8 test files, 36 tests
+tests/            11 test files, 51 tests
 deploy/           Caddy HTTPS, systemd unit, 14-day snapshot backup
-scripts/          seed-demo.js, verify.js
-docs/             Architecture diagram, Chinese documentation
+scripts/          seed-demo.js, verify.js, layout-audit.js
+docs/             Architecture diagram, dashboard screenshot, Chinese documentation
 ```
 
 All runtime data lives in `data/` and is excluded from Git. Every module resolves its data directory through `server/paths.js`, so `CLUSTER_DATA_DIR` cleanly isolates database, encryption keys, session secret, admin password, and image cache for parallel instances.

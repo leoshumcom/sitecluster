@@ -2,6 +2,8 @@
 
 用**多个域名 + 多个 Cloudflare 账户**统一管理和发布 B2B 独立站。零第三方依赖，Node.js 22 + 内置 SQLite，开箱即用。
 
+![SiteCluster 控制台总览](./console-overview.png)
+
 ## 快速启动
 
 ```bash
@@ -9,7 +11,7 @@ npm start
 # 打开 http://127.0.0.1:8787
 ```
 
-首次启动自动写入演示数据：3 个演示账户、9 个 B2B 站点（每站独立外观）、4 套行业模板、30 个关键词簇与 9 个已发布多页样例，并生成管理员密码（打印在控制台，同时保存在 `data/.admin_password`）。演示模式不调用真实 Cloudflare API，可直接体验内容工厂、审核发布、队列部署、巡检、清缓存、日志审计全流程。
+首次启动自动写入演示数据：3 个演示账户、9 个 B2B 站点（每站独立外观）、10 套 B2B 营销模板、30 个关键词簇与 9 个已发布多页样例，并生成管理员密码（打印在控制台，同时保存在 `data/.admin_password`）。演示模式不调用真实 Cloudflare API，可直接体验内容工厂、审核发布、队列部署、巡检、清缓存、日志审计全流程。
 
 登录鉴权：单用户密码 + scrypt 加盐哈希 + HttpOnly 签名 Cookie，可在「系统设置」修改密码；生产环境用 `CLUSTER_ADMIN_PASSWORD` 与 `CLUSTER_SESSION_SECRET` 环境变量覆盖。
 
@@ -18,7 +20,9 @@ npm start
 ```bash
 npm run dev      # 监视模式
 npm run seed     # 补充演示数据
-npm test         # 核心单元测试
+npm test         # 51 项单元与 HTTP 端到端测试
+npm run verify   # 合并门禁：不变量 + 全量测试 + 全模板布局/PSI 浏览器审计
+npm run audit:layout # 单独执行 10 模板 × 6 骨架 × 4 视口布局审计
 PORT=9000 npm start
 CLUSTER_MASTER_KEY=<64位hex> npm start   # 用外部主密钥替代 data/.master.key
 ```
@@ -31,8 +35,8 @@ CLUSTER_MASTER_KEY=<64位hex> npm start   # 用外部主密钥替代 data/.maste
 | 自动负载分配 | 新增站点按「页面数 + 站点数 × 50」分配给负载最低且未超配额的活跃账户，也可手动指定 |
 | 内容工厂 | 种子行业/产品 → AI 自主扩词 → 关键词簇 → 站点地图与页面大纲 → 逐页初稿 → 双层相似度与质量质检 → 审核 → 发布；模型可配置自动路由，未填 Key 时走本地确定性引擎 |
 | 单站独立外观 | 6 套不同 DOM 骨架、独立类名前缀、配色/字体/导航层级/组件顺序/URL 形态/Schema 类型；生成物无平台注释与统一 meta generator；可一键重建 |
-| 性能门禁 | 首页 HTML < 13KB、内容页 < 24KB、关键 CSS 内联 < 4KB、0 JS、0 外部阻塞请求；不达标直接打回，不允许部署 |
-| 模板化建站 | 4 套 B2B 行业模板（精密制造、企业 SaaS、供应链批发、跨境物流），生成响应式多页静态站、独立 meta/JSON-LD、内链图、分片 sitemap、robots.txt、安全响应头 |
+| 性能门禁 | 首页 HTML ≤ 13312 B、内容页 ≤ 24576 B、关键 CSS 内联 ≤ 4096 B、0 JS、0 外部阻塞请求；不达标直接打回，不允许部署 |
+| 模板化建站 | 10 套 B2B 营销模板（安全鞋、精密制造、企业 SaaS、供应链批发、跨境物流、工业设备、包装、医疗耗材、电子元器件、建材），支持真实首页预览与分类菜单、Hero 双按钮、买家关注点、使用场景、认证证据、FAQ、询盘转化，并内置 10 模板 × 6 骨架 × 4 视口布局/PSI 审计 |
 | GSC 效果闭环 | 支持 OAuth 自动拉取与 CSV/JSON 导入，按关键词簇聚合曝光/点击/CTR/排名，产出「改标题 / 扩词 / 重建 / 加内链」优化动作，并追踪单站曝光与点击目标进度 |
 | 增量部署 | 按 BLAKE3 资产清单差量对比，只上传新增/变化文件，未变化资产直接复用（1000+ 页站点更新不再全量重传）；支持强制全量 |
 | Pages 自动部署 | 真实模式走 Cloudflare REST API：创建 Pages 项目 → 差量上传资产 → 提交 manifest 部署 → 轮询部署状态 |
@@ -63,7 +67,7 @@ Token 最小权限（Dashboard → My Profile → API Tokens → Create Custom T
 ```
 站点配置 + 已审核页面 + design profile
                 →  多页静态站 (index.html + 各页 HTML + 分片 sitemap + robots.txt)
-                →  性能门禁与双层相似度校验（首页 <13KB / 关键 CSS <4KB / 0 JS）
+                →  性能门禁与双层相似度校验（首页 ≤13312 B / 关键 CSS ≤4096 B / 0 JS）
                 →  对比 asset_manifests 上次清单，计算 BLAKE3 差量（仅变更 key 需上传）
                 →  GET  /accounts/{id}/pages/projects/{name}/upload-token
                 →  POST /pages/assets/upload  (仅上传新增/变更资产，BLAKE3 前32位作为 key)
