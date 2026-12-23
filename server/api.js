@@ -757,6 +757,26 @@ async function handleApi(req, res, url, preloadedBody) {
     run('DELETE FROM templates WHERE id=?', [tpl.id]);
     return json(res, { ok: true });
   }
+  if (seg[0] === 'templates' && seg[2] === 'preview' && method === 'GET') {
+    const tpl = get('SELECT * FROM templates WHERE id=?', [seg[1]]);
+    if (!tpl) return fail(res, 404, '模板不存在');
+    const cfg = parseJson(tpl.config_json);
+    const site = {
+      id: null, name: tpl.name, domain: `${tpl.id}.preview.example.com`,
+      lang: cfg.lang || 'en', template_id: tpl.id
+    };
+    const { files, profile, audit } = generateSiteFiles(cfg, {}, site, {});
+    if (url.searchParams.get('meta') === '1') {
+      return json(res, {
+        id: tpl.id, name: tpl.name, industry: tpl.industry,
+        skeleton: profile.skeleton, classPrefix: profile.components.classPrefix, audit
+      });
+    }
+    const home = files.find((f) => f.path === 'index.html');
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(home.content);
+    return;
+  }
 
   // --- Settings ---
   if (path === '/api/settings/reset-demo' && method === 'POST') {

@@ -62,14 +62,16 @@ function badge(value, extra = '') {
   return `<span class="badge ${cls} ${extra}">${label}</span>`;
 }
 
-function modal(title, body, foot = '') {
-  $('#modal').innerHTML = `
+function modal(title, body, foot = '', wide = false) {
+  const box = $('#modal');
+  box.classList.toggle('modal-wide', Boolean(wide));
+  box.innerHTML = `
     <div class="modal-head"><h3>${esc(title)}</h3><button class="btn btn-sm" data-act="close-modal">✕</button></div>
     <div class="modal-body">${body}</div>
     ${foot ? `<div class="modal-foot">${foot}</div>` : ''}`;
   $('#modalBackdrop').hidden = false;
 }
-function closeModal() { $('#modalBackdrop').hidden = true; }
+function closeModal() { $('#modalBackdrop').hidden = true; $('#modal').classList.remove('modal-wide'); }
 
 async function refreshBase() {
   const [a, s, t, i] = await Promise.all([api('/api/accounts'), api('/api/sites'), api('/api/templates'), api('/api/i18n/languages')]);
@@ -911,11 +913,35 @@ function renderTemplates() {
         <strong>${esc(t.name)}</strong>
         <p>${esc(t.description || '')}</p>
         <div class="tpl-actions">
+          <button class="btn btn-sm" data-act="tpl-preview" data-id="${t.id}">预览</button>
           <button class="btn btn-sm btn-primary" data-act="new-site" data-template="${t.id}">用此模板建站</button>
           ${t.builtin ? '' : `<button class="btn btn-sm btn-danger" data-act="del-template" data-id="${t.id}">删除</button>`}
         </div>
       </div>
     </div>`).join('')}</div>`;
+}
+
+async function templatePreview(id) {
+  const tpl = state.templates.find((t) => t.id === id);
+  try {
+    const m = await api(`/api/templates/${encodeURIComponent(id)}/preview?meta=1`);
+    const url = `/api/templates/${encodeURIComponent(id)}/preview`;
+    const a = m.audit || {};
+    modal(`模板预览 · ${tpl?.name || m.name || id}`, `
+      <div class="preview-meta">
+        <span class="badge">骨架 ${esc(m.skeleton || '—')}</span>
+        <span class="badge">类名前缀 ${esc(m.classPrefix || '—')}</span>
+        <span class="badge">首页 ${a.homeBytes ?? '—'} B / 8192 B</span>
+        <span class="badge">CSS ${a.cssBytes ?? '—'} B / 4096 B</span>
+        <span class="badge ${a.pass ? 'ok' : 'warn'}">${a.pass ? '性能门禁通过' : '门禁未过'}</span>
+      </div>
+      <iframe class="preview-frame" src="${esc(url)}" title="模板首页预览"></iframe>
+      <div class="hint" style="margin-top:8px">预览由静态站生成器实时渲染，使用临时外观配置，不写数据库、不触发部署。建站后每站外观会独立生成。</div>`,
+      `<a class="btn" href="${esc(url)}" target="_blank" rel="noopener">新标签打开原页 ↗</a>
+       <button class="btn btn-primary" data-act="close-modal">关闭</button>`, true);
+  } catch (err) {
+    toast(err.message, 'err');
+  }
 }
 
 function renderSettings() {
@@ -1178,6 +1204,7 @@ async function runAction(btn) {
     }
     if (act === 'new-account') return accountForm();
     if (act === 'edit-account') return accountForm(state.accounts.find((a) => a.id === id));
+    if (act === 'tpl-preview') return templatePreview(id);
     if (act === 'new-site') return siteForm(null, btn.dataset.template || '');
     if (act === 'edit-site') return siteForm(state.sites.find((s) => s.id === id));
 
