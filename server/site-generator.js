@@ -110,16 +110,16 @@ function renderNav(profile, cfg, dict, k) {
   const brand = `<a class="${k}-brand" href="/">${esc(cfg.brand)}</a>`;
   const cta = `<a class="${k}-cta" href="#contact">${esc(cfg.cta?.primary || dict.getQuote)}</a>`;
   if (c.nav === 'sidebar') {
-    return `<aside class="${k}-side"><div class="${k}-wrap">${brand}<nav class="${k}-sidelinks">${links}${cta}</nav></div></aside>`;
+    return `<aside class="${k}-side"><div class="${k}-wrap ${k}-nav">${brand}<nav class="${k}-links">${links}</nav>${cta}</div></aside>`;
   }
   if (c.nav === 'masthead') {
-    return `<header class="${k}-top"><div class="${k}-wrap" style="text-align:center;padding:16px 0">${brand}<div class="${k}-eyebrow" style="margin:8px 0 0">${esc(cfg.tagline || '')}</div></div></header><nav class="${k}-top" style="padding:10px 0"><div class="${k}-nav" style="min-height:0;justify-content:center">${links}</div></nav>`;
+    return `<header class="${k}-top"><div class="${k}-wrap" style="text-align:center;padding:16px 0">${brand}<div class="${k}-eyebrow" style="margin:8px 0 0">${esc(cfg.tagline || '')}</div></div></header><div class="${k}-top" style="padding:10px 0"><div class="${k}-wrap ${k}-nav" style="min-height:0;justify-content:center"><nav class="${k}-links">${links}</nav>${cta}</div></div>`;
   }
   if (c.nav === 'centered') {
-    return `<header class="${k}-top"><div class="${k}-wrap ${k}-nav" style="justify-content:center">${brand}${links}</div></header>`;
+    return `<header class="${k}-top"><div class="${k}-wrap ${k}-nav" style="justify-content:center">${brand}<nav class="${k}-links">${links}</nav>${cta}</div></header>`;
   }
   if (c.nav === 'utility-topbar') {
-    return `<div class="${k}-top" style="background:var(--${k}-ink);color:#fff;font-size:.78rem;padding:6px 0"><div class="${k}-wrap" style="display:flex;justify-content:space-between">${esc(cfg.contact?.email || '')}<span>${esc(dict.heroBadge)}</span></div></div><header class="${k}-top"><div class="${k}-wrap ${k}-nav">${brand}<nav class="${k}-links">${links}</nav>${cta}</div></header>`;
+    return `<div class="${k}-top" style="position:static;background:var(--${k}-ink);color:#fff;font-size:.78rem;padding:6px 0"><div class="${k}-wrap" style="display:flex;justify-content:space-between">${esc(cfg.contact?.email || '')}<span>${esc(dict.heroBadge)}</span></div></div><header class="${k}-top"><div class="${k}-wrap ${k}-nav">${brand}<nav class="${k}-links">${links}</nav>${cta}</div></header>`;
   }
   if (c.nav === 'floating') {
     return `<header class="${k}-top" style="border:0;background:transparent"><div class="${k}-wrap"><div class="${k}-nav" style="background:var(--${k}-bg);border:1px solid var(--${k}-line);border-radius:var(--${k}-rad);padding:8px 16px;margin-top:12px">${brand}<nav class="${k}-links">${links}</nav>${cta}</div></div></header>`;

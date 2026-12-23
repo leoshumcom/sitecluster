@@ -40,6 +40,14 @@ const test = spawnSync(process.execPath, ['--no-warnings=ExperimentalWarning', '
 if (test.status === 0) pass('全量单元测试');
 else fail('全量单元测试', `退出码 ${test.status}`);
 
+// 浏览器布局与 PSI 风险审计（多代理合并门禁）：无浏览器时跳过，有浏览器时零错位才放行
+const layout = spawnSync(process.execPath, ['--no-warnings=ExperimentalWarning', 'scripts/layout-audit.js'], {
+  cwd: ROOT, stdio: 'inherit', shell: true
+});
+if (layout.status === 0) pass('全模板前端布局与 PSI 风险审计');
+else if (layout.stderr && /未找到 Edge\/Chrome/.test(layout.stderr.toString())) pass('全模板前端布局审计（无浏览器，跳过）');
+else fail('全模板前端布局与 PSI 风险审计', `退出码 ${layout.status}`);
+
 if (failures.length) {
   console.error(`\n检查未通过（${failures.length} 项），禁止合并。`);
   process.exit(1);
