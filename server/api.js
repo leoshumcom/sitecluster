@@ -10,6 +10,8 @@ const pipeline = require('./content-pipeline');
 const { generateProfile, getActiveProfile, listProfiles } = require('./design');
 const gsc = require('./gsc');
 const growth = require('./growth');
+const assets = require('./assets');
+const assetLoader = require('./asset-loader');
 const onboarding = require('./onboarding');
 const scheduler = require('./scheduler');
 const {
@@ -506,6 +508,30 @@ async function handleApi(req, res, url, preloadedBody) {
   }
   if (path === '/api/growth/diagnostics/apply' && method === 'POST') {
     try { return json(res, growth.applyDiagnostics(body.siteId, { windowDays: Number(body.windowDays) || 30 })); }
+    catch (err) { return fail(res, 400, err.message); }
+  }
+
+  // --- 真实业务资产（private/）清单、跨站 E-E-A-T 复用审计、就绪度与导入 ---
+  if (path === '/api/assets/overview' && method === 'GET') {
+    try {
+      const sites = all('SELECT id, domain FROM sites ORDER BY domain');
+      return json(res, {
+        inventory: assets.privateAssetInventory(),
+        crossSite: assets.auditCrossSiteAssets(),
+        sites: sites.map((s) => ({ ...assets.dataReadiness(s.id), ...assetLoader.inspectPrivateSite(s.domain) }))
+      });
+    } catch (err) { return fail(res, 400, err.message); }
+  }
+  if (path === '/api/assets/readiness' && method === 'GET') {
+    try { return json(res, assets.dataReadiness(url.searchParams.get('siteId'))); }
+    catch (err) { return fail(res, 400, err.message); }
+  }
+  if (path === '/api/assets/audit' && method === 'GET') {
+    try { return json(res, assets.auditCrossSiteAssets()); }
+    catch (err) { return fail(res, 400, err.message); }
+  }
+  if (path === '/api/assets/import' && method === 'POST') {
+    try { return json(res, assetLoader.importPrivateSite(body.siteId)); }
     catch (err) { return fail(res, 400, err.message); }
   }
   if (path === '/api/content/overview' && method === 'GET') {

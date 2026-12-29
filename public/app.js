@@ -97,6 +97,7 @@ const VIEWS = {
   design: { title: '设计指纹', sub: '每站独立骨架、类名前缀与 URL 形态，附带性能门禁与相似度审计', actions: `<button class="btn" data-act="refresh">刷新</button>` },
   gsc: { title: 'GSC 效果闭环', sub: '按关键词簇聚合曝光/点击/排名，自动产出优化动作', actions: `<button class="btn" data-act="refresh">刷新</button>` },
   growth: { title: '增长闭环', sub: '10 站 GSC 接入与真实词库 · 索引覆盖率/抓取统计 · 排名追踪 · 外链建设 · 内容衰减复盘', actions: `<button class="btn" data-act="refresh">刷新</button>` },
+  assets: { title: '真实业务资产', sub: 'private/ 独立主体、证据、产品 CSV、实拍图与词库就绪度；禁止跨站复用与伪造数据', actions: `<button class="btn" data-act="refresh">刷新</button>` },
   leads: { title: '统一线索收件箱', sub: '全站表单直连接收 · 去重与反垃圾 · 跟进状态 · CSV 导出 · 站点维度转化', actions: `<button class="btn" data-act="lead-simulate">模拟提交</button><button class="btn btn-primary" data-act="lead-export">导出 CSV</button>` },
   ai: { title: 'AI 模型路由', sub: '区分文本模型与图片模型：文本模型用于扩词/初稿/质检，图片模型用于产品图片处理；任意模型均可删除', actions: `<button class="btn btn-primary" data-act="new-ai">+ 新增模型</button>` },
   tasks: { title: '任务队列', sub: '持久化调度 · 按账户限流 · 失败自动重试', actions: `<button class="btn" data-act="refresh">刷新</button>` },
@@ -124,6 +125,7 @@ async function render() {
   if (state.view === 'design') await renderDesign();
   if (state.view === 'gsc') await renderGsc();
   if (state.view === 'growth') await renderGrowth();
+  if (state.view === 'assets') await renderAssets();
   if (state.view === 'leads') await renderLeads();
   if (state.view === 'ai') await renderAi();
   if (state.view === 'tasks') await renderTasks();
@@ -594,6 +596,29 @@ async function renderDesign() {
       <div class="kpi"><div class="kpi-label">全站已发布页面</div><div class="kpi-value">${overview.totals.published}</div></div>
     </div>
     <div class="account-grid">${cards.join('') || '<div class="empty">还没有站点</div>'}</div>`;
+}
+
+async function renderAssets() {
+  const o = await api('/api/assets/overview');
+  const inv = o.inventory;
+  const cross = o.crossSite;
+  const rows = o.sites.map((s) => {
+    const checks = (s.checks || []).map((c) => `<span class="badge ${c.ok ? 'good' : 'bad'}" title="${esc(c.detail)}">${esc(c.name)}</span>`).join(' ');
+    const files = ['entity', 'evidence', 'products', 'photos', 'keywords', 'backlinks']
+      .map((k) => `<span class="badge ${s[k] ? 'good' : 'plain'}">${k}${k === 'photos' && s.photoCount ? `(${s.photoCount})` : ''}</span>`).join(' ');
+    return `<tr><td><strong>${esc(s.domain)}</strong></td><td>${checks}</td><td>${files}</td><td>${s.passed ? badge('就绪', 'good') : badge('未就绪', 'bad')}</td>
+      <td><button class="btn btn-xs btn-primary" data-act="asset-import" data-id="${esc(s.siteId)}">从 private/ 导入</button></td></tr>`;
+  }).join('');
+  $('#content').innerHTML = `
+    <div class="kpis">
+      <div class="kpi ${inv.exists ? 'good' : 'bad'}"><div class="kpi-label">private/ 目录</div><div class="kpi-value">${inv.exists ? `${inv.totalFiles} 文件` : '缺失'}</div><div class="kpi-sub">${esc(inv.privateDir)}</div></div>
+      <div class="kpi"><div class="kpi-label">资产齐全站点</div><div class="kpi-value">${inv.completeSites}/${o.sites.length}</div><div class="kpi-sub">主体+证据+产品+实拍图+词库</div></div>
+      <div class="kpi ${cross.passed ? 'good' : 'bad'}"><div class="kpi-label">跨站主体/证据复用</div><div class="kpi-value">${cross.violations.length}</div><div class="kpi-sub">${cross.totalEntities} 主体 · ${cross.totalEvidence} 证据</div></div>
+    </div>
+    ${cross.violations.length ? `<div class="card"><div class="card-head"><h2>E-E-A-T 冲突明细（禁止 10 站共用同一主体/话术）</h2></div><div class="table-wrap"><table><thead><tr><th>字段</th><th>值</th><th>站点 A</th><th>站点 B</th></tr></thead><tbody>${cross.violations.map((v) => `<tr><td>${esc(v.field)}</td><td>${esc(v.value)}</td><td><code>${esc(v.siteA)}</code></td><td><code>${esc(v.siteB)}</code></td></tr>`).join('')}</tbody></table></div></div>` : ''}
+    <div class="card"><div class="card-head"><h2>每站真实资产就绪度</h2><small>门槛：实测确认词 ≥10 · 已接入 GSC · 独立主体 · 产品主数据 · 已发布证据</small></div>
+      ${rows ? `<div class="table-wrap"><table><thead><tr><th>域名</th><th>业务就绪</th><th>private/sites/&lt;domain&gt;/</th><th>结论</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<div class="empty">还没有站点</div>'}
+    </div>`;
 }
 
 async function renderGrowth() {
@@ -1279,6 +1304,11 @@ async function runAction(btn) {
     if (act === 'goto-domain') { state.onboardingStage = ['registered', 'dns_active', 'deployed'].includes(btn.dataset.stage) ? '' : btn.dataset.stage; state.view = 'domain'; return render(); }
     if (act === 'filter-stage') { state.onboardingStage = state.onboardingStage === btn.dataset.stage ? '' : btn.dataset.stage; return renderDomain(); }
     if (act === 'refresh') return render();
+    if (act === 'asset-import') {
+      const r = await api('/api/assets/import', { method: 'POST', body: { siteId: id } });
+      toast(`导入完成：${Object.keys(r.imported).length} 类资产，跳过 ${r.skipped.length} 项${r.errors.length ? `，${r.errors.length} 处错误` : ''}`, r.errors.length ? 'err' : 'ok');
+      return render();
+    }
     if (act === 'close-modal') return closeModal();
     if (act === 'logout') {
       await api('/api/auth/logout', { method: 'POST' });
