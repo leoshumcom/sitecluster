@@ -2,16 +2,30 @@
 
 process.env.CLUSTER_DB_PATH = require('node:path').join(__dirname, '..', 'data', 'test-batch9.db');
 const path = require('node:path');
+const net = require('node:net');
 const { spawn } = require('node:child_process');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { all } = require('../server/db');
 
-const PORT = 8790;
-const BASE = `http://127.0.0.1:${PORT}`;
+// 动态分配空闲端口，避免固定 8790 与并发测试/残留进程冲突
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.on('error', reject);
+    srv.listen(0, '127.0.0.1', () => {
+      const { port } = srv.address();
+      srv.close(() => resolve(port));
+    });
+  });
+}
+let PORT = 0;
+const BASE = () => `http://127.0.0.1:${PORT}`;
 const ADMIN_PASSWORD = 'batch9-test-pass';
 
-function startServer() {
+async function startServer() {
+  PORT = await freePort();
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, ['--no-warnings=ExperimentalWarning', 'server/index.js'], {
       cwd: path.join(__dirname, '..'),
@@ -35,7 +49,7 @@ test('B9-1 模板预览接口输出真实首页与门禁元数据', async () => 
   const child = await startServer();
   const profilesBefore = all('SELECT COUNT(*) AS n FROM design_profiles')[0].n;
   try {
-    const res = await fetch(BASE + '/api/auth/login', {
+    const res = await fetch(BASE() + '/api/auth/login', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ password: ADMIN_PASSWORD })
     });
@@ -43,14 +57,14 @@ test('B9-1 模板预览接口输出真实首页与门禁元数据', async () => 
     const auth = res.headers.get('set-cookie').split(';')[0];
 
     for (const { id } of templates) {
-      const meta = await fetch(`${BASE}/api/templates/${id}/preview?meta=1`, { headers: { Cookie: auth } });
+      const meta = await fetch(`${BASE()}/api/templates/${id}/preview?meta=1`, { headers: { Cookie: auth } });
       assert.equal(meta.status, 200);
       const m = await meta.json();
       assert.equal(m.id, id);
       assert.ok(m.skeleton);
       assert.equal(m.audit.pass, true, `${id} 性能门禁应通过`);
 
-      const html = await fetch(`${BASE}/api/templates/${id}/preview`, { headers: { Cookie: auth } });
+      const html = await fetch(`${BASE()}/api/templates/${id}/preview`, { headers: { Cookie: auth } });
       assert.equal(html.status, 200);
       assert.match(html.headers.get('content-type'), /text\/html/);
       const body = await html.text();
@@ -60,7 +74,7 @@ test('B9-1 模板预览接口输出真实首页与门禁元数据', async () => 
       assert.equal((body.match(/<script(?![^>]*application\/ld\+json)/g) || []).length, 0, '无可执行 JS');
     }
 
-    const missing = await fetch(`${BASE}/api/templates/not-exist/preview`, { headers: { Cookie: auth } });
+    const missing = await fetch(`${BASE()}/api/templates/not-exist/preview`, { headers: { Cookie: auth } });
     assert.equal(missing.status, 404);
     assert.equal(all('SELECT COUNT(*) AS n FROM design_profiles')[0].n, profilesBefore, '预览不写设计指纹表');
   } finally {
