@@ -23,14 +23,14 @@ SiteCluster **适合做站群生产与部署中枢**，**不适合直接做流�
 
 | # | 基线不足（代码位置） | 补齐方案 | 状态 |
 |---|---|---|---|
-| 1 | 关键词 volume/difficulty 为哈希随机数（`server/content-pipeline.js:84-85`），AI 模式仅估算 | 新增数据来源字段，废除伪造数值；支持 CSV/JSON 导入真实词库与 GSC query 回填 | 待补齐 |
-| 2 | 本地正文为 8×10×10 句块模板拼接（243-347 行），非英中无 AI Key 直接 failed | 改为基于产品主数据、证据事实、企业主体的数据驱动正文；无真实素材不自动放行 | 待补齐 |
-| 3 | `qualityScore` 只看形式指标，60 分即放行（349-363 行） | 增加信息增益、模板化率、事实覆盖、段落多样性、关键词相关性校验并抬高标准 | 待补齐 |
-| 4 | 内链哈希随机挑 4–6 条（339-345 行） | 按 pillar → cluster / product / region / faq 主题簇生成层级内链与锚文本 | 待补齐 |
-| 5 | 内容页 24KB 预算限制深度；默认 URL 全平铺 | 保持预算红线，长内容自动拆分为多页并生成分页导航；URL 默认改为 nested 主题目录 | 待补齐 |
-| 6 | GSC 只输出建议列表（`server/gsc.js:87-102`），无 query/索引维度与任务回流 | 拉取 query 维度与 sitemap 状态，诊断动作自动生成任务回填队列 | 待补齐 |
-| 7 | 无真实业务资产（`AGENTS.md §6`），10 站主体/证据易同质 | 建立 `private/` 资产就绪度校验与清单，缺项明确提示，绝不伪造数据 | 待补齐 |
-| 8 | 无 AI Key 表单 `mailto:`；测试固定端口偶发冲突 | 表单默认接入线索端点；修复测试端口冲突 | 待补齐 |
+| 1 | 关键词 volume/difficulty 为哈希随机数（`server/content-pipeline.js:84-85`），AI 模式仅估算 | 新增数据来源字段，废除伪造数值；支持 CSV/JSON 导入真实词库与 GSC query 回填 | 已补齐 |
+| 2 | 本地正文为 8×10×10 句块模板拼接（243-347 行），非英中无 AI Key 直接 failed | 改为基于产品主数据、证据事实、企业主体的数据驱动正文；无真实素材不自动放行 | 已补齐 |
+| 3 | `qualityScore` 只看形式指标，60 分即放行（349-363 行） | 增加信息增益、模板化率、事实覆盖、段落多样性、关键词相关性校验并抬高标准 | 已补齐 |
+| 4 | 内链哈希随机挑 4–6 条（339-345 行） | 按 pillar → cluster / product / region / faq 主题簇生成层级内链与锚文本 | 已补齐 |
+| 5 | 内容页 24KB 预算限制深度；默认 URL 全平铺 | 保持预算红线，长内容自动拆分为多页并生成分页导航；URL 默认改为 nested 主题目录 | 已补齐 |
+| 6 | GSC 只输出建议列表（`server/gsc.js:87-102`），无 query/索引维度与任务回流 | 拉取 query 维度与 sitemap 状态，诊断动作自动生成任务回填队列 | 已补齐 |
+| 7 | 无真实业务资产（`AGENTS.md §6`），10 站主体/证据易同质 | 建立 `private/` 资产就绪度校验与清单，缺项明确提示，绝不伪造数据 | 已补齐 |
+| 8 | 无 AI Key 表单 `mailto:`；测试固定端口偶发冲突 | 表单默认接入线索端点；修复测试端口冲突 | 已补齐 |
 
 ## 4. 不变的硬约束
 
@@ -40,3 +40,19 @@ SiteCluster **适合做站群生产与部署中枢**，**不适合直接做流�
 ## 5. 人工提供项（代码无法替代）
 
 真实 Cloudflare Token、GSC OAuth 凭据、AI Key、10 站真实企业主体与证据文案、产品 CSV、实拍原图、真实关键词搜索量与外链资源。缺失项按真实状态记录，禁止造假填充。
+
+## 6. 补齐完成与验证（2026-12-29）
+
+| # | 落地改动 | 关键文件 |
+|---|---|---|
+| 1 | 废除随机 volume/difficulty，`metrics_source` 区分 `verified/gsc/unknown`，支持 CSV/JSON 导入与 GSC query 回填；未实测词按 0 处理并排后 | `server/content-pipeline.js`, `server/api.js`, `public/app.js` |
+| 2 | 删除 8×10×10 句块拼句模板，改为已核验事实/产品主数据/企业主体驱动；无真实数据直接 `failed: no_verified_data`，不生成模板 FAQ | `server/content-pipeline.js` |
+| 3 | `qualityMetrics` 按信息增益、5-gram 唯一率、来源标注、事实密度、段落去重、模板套路拦截评分，**90 分门禁**；低于 90 分不放行 | `server/content-pipeline.js`, `tests/batch12.test.js` |
+| 4 | 内链按主题簇 + 支柱页 + 锚文本语义 + 页面权重（真实搜索量/就绪状态）分配，替换随机连线 | `server/content-pipeline.js`, `server/site-generator.js` |
+| 5 | 6 骨架 URL 默认 `nested` 主题目录；长内容自动拆页并生成分页导航，深度选型/参数对照页不受普通 1500–2000 词上限约束 | `server/design.js`, `server/site-generator.js` |
+| 6 | 新增增长闭环：10 站 GSC 接入与查询维度、索引覆盖率、抓取统计、排名追踪、内容衰减复盘、手动/交换外链（预留 `ai_auto` + `externalTool`）、诊断自动回流任务队列 | `server/growth.js`, `server/growth-tasks.js`, `server/db.js`, `public/app.js` |
+| 7 | `private/sites/<domain>/` 每站独立业务资产模板与导入器，跨站主体/证书/证据正文复用审计，单站真实就绪度五项校验 | `server/assets.js`, `server/asset-loader.js`, `sitecluster-prod/private/sites/` |
+| 8 | 表单禁止回退 `mailto:`（无端点时隐藏表单并给出配置提示）；`batch10.test.js` 动态分配端口，消除 8789 冲突 | `server/site-generator.js`, `server/api.js`, `tests/batch10.test.js` |
+
+验证：`npm test` 连续多轮 **67/67 通过**（基线 51 项 + 新增 16 项），开源库与私有库 `main` 已同步。
+真实词库、GSC 凭据、主体证据、产品 CSV、实拍图仍需人工实测后放入 `private/sites/<domain>/` 并导入，系统不会自动伪造。
