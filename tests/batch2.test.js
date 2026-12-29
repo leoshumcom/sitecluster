@@ -9,6 +9,7 @@ const { SKELETONS, generateProfile, getActiveProfile, renderProfileCss } = requi
 const { simHash, hamming, structureHash, compareHtml, checkPage, storeFingerprint } = require('../server/similarity');
 const { generateSiteFiles, auditFiles } = require('../server/site-generator');
 const pipeline = require('../server/content-pipeline');
+const evidence = require('../server/evidence');
 const gsc = require('../server/gsc');
 const ai = require('../server/ai');
 
@@ -19,6 +20,10 @@ function cleanDb() {
   run("INSERT INTO accounts (id, name, mode, status, site_quota, page_quota, created_at, updated_at) VALUES ('acc_t','Test','demo','active',20,50000,?,?)", [stamp, stamp]);
   run("INSERT INTO sites (id, name, domain, account_id, project_name, template_id, status, created_at, updated_at) VALUES ('site_t','TestBrand','test-brand.com','acc_t','test-brand','manufacturing','pending',?,?)", [stamp, stamp]);
   run("INSERT INTO sites (id, name, domain, account_id, project_name, template_id, status, created_at, updated_at) VALUES ('site_o','OtherBrand','other-brand.com','acc_t','other-brand','manufacturing','pending',?,?)", [stamp, stamp]);
+  evidence.upsertEntity('site_t', { legal_name: 'TestBrand Industrial GmbH', registration_no: 'HRB-99881', employees: '120', cert_numbers: ['ISO 9001:2015'] });
+  evidence.upsertEvidence('site_t', { kind: 'quality', title: 'Factory Test Procedure', slug: 'factory-test',
+    summary: 'Batch inspection', body: 'Every batch is checked before shipment.',
+    facts: [{ label: 'Test Pressure', value: '16 MPa' }, { label: 'Tolerance', value: '+/-0.02 mm' }] });
 }
 
 test('独立设计骨架：六套产出互不相同且无平台标记', () => {
@@ -92,7 +97,7 @@ test('内容管线：扩词 → 站点地图 → 初稿 → 审核 → 多页生
   assert.match(one.content, /application\/ld\+json/);
   assert.match(one.content, /BreadcrumbList/);
   assert.match(one.content, /<h2>/);
-  assert.match(one.content, /<details>/);
+  assert.match(one.content, /来源：/, '本地引擎正文必须带已核验来源');
   assert.ok(one.content.length > 4000, '详情页应包含真实正文内容');
 });
 

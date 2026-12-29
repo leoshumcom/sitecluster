@@ -361,102 +361,81 @@ function syncPageCount(siteId) {
 
 // ---------- 3. 逐页初稿 + 双层质检 ----------
 
-const EN_CLAUSES = {
-  openers: [
-    'When sourcing {kw}', 'For {region} procurement of {kw}', 'In {ptype} projects covering {kw}',
-    'Before issuing a purchase order for {kw}', 'Across {brand} supply programs for {kw}',
-    'During technical review of {kw}', 'For distributors and OEMs evaluating {kw}',
-    'When planning multi-batch {kw} deliveries'
-  ],
-  bodies: [
-    'we verify material certificates, tolerance capability and effective production capacity',
-    'documented incoming inspection and in-process checks accompany every production batch',
-    'packaging, labeling and export documents are aligned with destination customs rules',
-    'custom dimensions, surface treatment and third-party test reports can be specified',
-    'our engineering team reviews drawings within 24 hours and confirms feasible tolerances',
-    'batch traceability links each shipment to its QC record and responsible line',
-    'consolidated production scheduling reduces setup cost across repeat orders',
-    'freight planning covers sea, air and rail options with fixed cut-off times',
-    'sample evaluation confirms performance under actual operating conditions',
-    'tooling, lead time and unit pricing are confirmed before mass production starts'
-  ],
-  closers: [
-    'so total landed cost remains predictable', 'before any tooling is released',
-    'to reduce clearance delays at destination ports', 'without compromising acceptance criteria',
-    'for long-term supply agreements', 'with a full inspection report on request',
-    'across both prototype and volume runs', 'under a dedicated account manager',
-    'within the agreed delivery window', 'based on confirmed drawings and specifications'
-  ]
-};
-
-const ZH_CLAUSES = {
-  openers: [
-    '在采购 {kw} 时', '面向 {region} 市场的 {kw} 项目', '在 {ptype} 场景中评估 {kw}',
-    '下达 {kw} 订单之前', '在 {brand} 的 {kw} 交付流程中', '评审 {kw} 技术图纸阶段',
-    '针对分销商与 OEM 的 {kw} 需求', '规划多批次 {kw} 发运时'
-  ],
-  bodies: [
-    '我们先核对材质证明、公差能力与有效产能',
-    '每批产品均附来料检验、制程巡检与出货记录',
-    '包装、标签与出口单证按目的港清关要求准备',
-    '支持按图纸定制尺寸、表面处理与第三方检测',
-    '工程团队在 24 小时内完成图纸评审并确认公差',
-    '批次追溯码关联质检报告与对应产线',
-    '合并排产降低重复订单的模具与调机成本',
-    '海运、空运与铁路方案均设固定截单时间',
-    '样品验证用于确认实际工况下的性能表现',
-    '模具、交期与单价在量产前书面确认'
-  ],
-  closers: [
-    '确保到岸总成本可控', '再释放模具与排产计划', '降低目的港通关延误风险',
-    '同时满足验收标准', '适合长期框架合作', '并可随时提供完整检验报告',
-    '覆盖打样与批量两个阶段', '由专属客户经理跟进', '在约定交付窗口内完成',
-    '以确认图纸与规格书为准'
-  ]
-};
-
-function composeSentence(clauses, seed, kw, brand, region, ptype) {
-  const fill = (s) => s.replace(/\{kw\}/g, kw).replace(/\{brand\}/g, brand).replace(/\{region\}/g, region).replace(/\{ptype\}/g, ptype);
-  const o = clauses.openers[hashInt(`${seed}:o`) % clauses.openers.length];
-  const b = clauses.bodies[hashInt(`${seed}:b`) % clauses.bodies.length];
-  const c = clauses.closers[hashInt(`${seed}:c`) % clauses.closers.length];
-  return `${fill(o)}，${fill(b)}${fill(c)}。`;
+// 本地引擎只输出「有据可查的事实型正文」：从企业主体、证据库、产品主数据取材。
+// 不再使用随机句块拼接生成伪原创；没有任何已核验素材时页面直接打回，禁止自动发布。
+function collectSiteFacts(siteId) {
+  const entity = evidence.getEntity(siteId) || {};
+  const products = require('./products').siteProducts(siteId) || [];
+  const raw = evidence.allowedFacts(siteId) || [];
+  const seen = new Set();
+  const structured = [];
+  for (const f of raw) {
+    const value = String(f.value || '').replace(/\s+/g, ' ').trim();
+    if (!value || value.length < 2 || value.length > 180) continue;
+    const source = String(f.source || '');
+    const isStructured = source.startsWith('product.') || source.startsWith('entity.') || source.includes('.fact.');
+    if (!isStructured) continue;
+    const key = value.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    structured.push({ value, source });
+  }
+  return { entity, products, facts: structured };
 }
 
-function localContent(page, cfg, allPages, index) {
+function localContent(page, cfg, allPages, index, ctx = {}) {
   const kw = page.title || page.path;
-  const isZh = cfg.lang === 'zh-CN';
-  const clauses = isZh ? ZH_CLAUSES : EN_CLAUSES;
+  const isZh = cfg.lang === 'zh-CN' || cfg.langCode === 'zh';
   const outline = parseJson(page.outline_json, {});
   const sections = Array.isArray(outline.sections) && outline.sections.length ? outline.sections : [kw];
-  const region = pick(REGIONS, `${page.id}:region`, 3);
-  const fill = (tpl) => tpl.replace(/\{kw\}/g, kw).replace(/\{brand\}/g, cfg.brand).replace(/\{region\}/g, region);
-  const blocks = [];
-  const verifiedFacts = [...new Set(factChecker.extractFacts(evidence.allowedFacts(page.site_id).map((f) => f.value).join(' ')).map((f) => f.raw))];
-  const ordered = [...sections].sort((a, b) => hashInt(`${page.id}:sec:${a}`) - hashInt(`${page.id}:sec:${b}`));
-  const sectionCount = Math.min(ordered.length, 2 + (hashInt(`${page.id}:count`) % 3));
-  const opening = isZh
-    ? `本页聚焦「${kw}」，面向 ${region} 及全球 B2B 采购方，梳理 ${cfg.brand} 在 ${page.page_type || 'supply'} 场景下的执行标准与交付要点。`
-    : `This page addresses ${kw} for ${region} and global B2B buyers, outlining ${cfg.brand}'s execution standards and delivery criteria for ${page.page_type || 'supply'} projects.`;
-  for (let s = 0; s < sectionCount; s++) {
-    const count = 2 + (hashInt(`${page.id}:len:${s}`) % 2);
-    const sentences = [s === 0 ? opening : ''];
-    for (let j = 0; j < count; j++) {
-      sentences.push(composeSentence(clauses, `${page.id}:${s}:${j}`, kw, cfg.brand, region, page.page_type || 'supply'));
-    }
-  const spec = isZh
-    ? `参考参数：批次编号 ${String(hashInt(page.id)).slice(0, 6)}，交付区域 ${region}，支持按图纸与验收标准定制。`
-    : `Reference parameters: batch code ${String(hashInt(page.id)).slice(0, 6)}, target market ${region}, customizable to drawing and acceptance criteria.`;
-    if (s === sectionCount - 1) sentences.push(spec);
-    const slice = verifiedFacts.slice(s * 2, s * 2 + 3);
-    if (slice.length) {
-      sentences.push(isZh
-        ? `可核验事实：${slice.join('、')}；以上参数与标准号来自本站产品主数据与证据库。`
-        : `Verified facts: ${slice.join(', ')}; these figures and standards come from this site's product master data and evidence records.`);
-    }
-    blocks.push({ h: ordered[s], p: sentences.filter(Boolean).join(' ') });
+  const data = ctx.facts || collectSiteFacts(page.site_id);
+  const facts = data.facts || [];
+  const products = data.products || [];
+  const region = String(page.region || '').trim();
+  const hasGrounding = facts.length > 0 || products.length > 0;
+
+  if (!hasGrounding) {
+    return {
+      insufficientData: true,
+      reason: 'no_verified_data',
+      blocks: [], faqs: [], links: [], wordCount: 0
+    };
   }
-  const faqs = Array.isArray(outline.faqs) && outline.faqs.length ? outline.faqs : [];
+
+  // 按主题把已核验事实分配到各章节，每条事实只出现一次，杜绝跨页句块重复
+  const blocks = [];
+  // 不写跨页/跨站重复的固定导语；每章仅围绕关键词与该章已核验事实展开
+  const head = isZh ? `「${kw}」已核验记录：` : `Published records for "${kw}":`;
+  const perSection = Math.max(1, Math.ceil(facts.length / sections.length));
+  let cursor = 0;
+  for (let s = 0; s < sections.length; s++) {
+    const slice = facts.slice(cursor, cursor + perSection);
+    cursor += slice.length;
+    const sentences = [s === 0 ? head : `${sections[s]} — ${kw}:`];
+    for (const f of slice) {
+      sentences.push(`${f.value}（来源：${f.source}）。`);
+    }
+    if (s === sections.length - 1 && products.length) {
+      const lines = products.slice(0, 3).map((p) => {
+        const specs = parseJson(p.specs_json, {});
+        const pairs = Object.entries(specs).slice(0, 3).map(([k, v]) => `${k}: ${v}`).join('; ');
+        return `${p.title || p.sku}${p.moq ? ` (MOQ ${p.moq})` : ''}${pairs ? ` — ${pairs}` : ''}`;
+      });
+      sentences.push(`相关产品主数据：${lines.join('；')}。`);
+    }
+    blocks.push({ h: sections[s], p: sentences.join(' ') });
+  }
+  if (cursor < facts.length) {
+    blocks[blocks.length - 1].p += ' ' + facts.slice(cursor).map((f) => `${f.value}（来源：${f.source}）。`).join(' ');
+  }
+
+  // 本地引擎不生成模板 FAQ 答案；FAQ 仅在 AI 初稿或人工录入时产生
+  const faqs = [];
+  const links = internalLinksFor(page, allPages, index);
+  return { insufficientData: false, engine: 'data-local', blocks, faqs, links, wordCount: blocks.reduce((n, b) => n + b.p.split(/\s+/).length, 0) };
+}
+
+function internalLinksFor(page, allPages, index) {
   const related = allPages.filter((p) => p.id !== page.id && p.path !== '/').slice(0, 6);
   const links = [];
   for (let i = 0; i < Math.min(4 + (index % 2), related.length); i++) {
@@ -464,7 +443,7 @@ function localContent(page, cfg, allPages, index) {
     const r = related[idx];
     if (r && !links.some((x) => x.path === r.path)) links.push({ path: r.path, title: r.title });
   }
-  return { blocks, faqs, links, wordCount: blocks.reduce((n, b) => n + b.p.split(/\s+/).length, 0) };
+  return links;
 }
 
 function qualityScore(page, html, content, audit) {
@@ -493,7 +472,9 @@ async function draftPage(pageId, { useAi = true } = {}) {
   const langName = i18n.langInfo(langCode).fullName;
   const localSupported = langCode === 'en' || langCode === 'zh';
   let content = null;
-  let engine = 'local';
+  let engine = 'data-local';
+  const factsCtx = collectSiteFacts(site.id);
+  const verifiedValues = [...new Set(factsCtx.facts.map((f) => f.value))].slice(0, 20);
 
   if (!localSupported && !(useAi && ai.hasConfiguredProvider())) {
     run("UPDATE pages SET status='failed', updated_at=? WHERE id=?", [now(), page.id]);
@@ -505,19 +486,18 @@ async function draftPage(pageId, { useAi = true } = {}) {
   if (useAi && ai.hasConfiguredProvider()) {
     try {
       const outline = parseJson(page.outline_json, {});
-      const verifiedFacts = [...new Set(factChecker.extractFacts(evidence.allowedFacts(site.id).map((f) => f.value).join(' ')).map((f) => f.raw))].slice(0, 20);
-      const prompt = `Write a genuinely useful B2B export landing page draft entirely in ${langName}.
+      const prompt = `Write a genuinely useful, in-depth B2B export landing page draft entirely in ${langName}.
 Brand: ${cfg.brand}. Domain: ${cfg.domain}. Target keyword: "${page.title}". Page type: ${page.page_type}.
 Sections: ${JSON.stringify(outline.sections || [])}. FAQs: ${JSON.stringify((outline.faqs || []).map((f) => f.q))}.
-Return STRICT JSON: {"blocks":[{"h":"heading","p":"80-120 words of specific, non-boilerplate copy"}],"faqs":[{"q":"...","a":"..."}]}.
-Rules: write ALL text solely in ${langName}, never mix English or other languages; avoid generic filler, include concrete specifications and buyer decision criteria, never repeat the same sentence structure across sections, do not mention other domains or platforms.
-Site-verified facts (use only these; NEVER invent other standards, certificate numbers, test reports or specifications): ${JSON.stringify(verifiedFacts)}.`;
-      const resp = await ai.chat({ task: 'draft', system: 'Return only valid JSON. No markdown.', user: prompt, json: true, maxTokens: 2600 });
+Return STRICT JSON: {"blocks":[{"h":"heading","p":"150-220 words of specific, non-boilerplate copy"}],"faqs":[{"q":"...","a":"..."}]}.
+Rules: write ALL text solely in ${langName}, never mix English or other languages; no generic filler; include concrete specifications, buyer decision criteria, application constraints and comparison logic; never repeat the same sentence structure across sections; do not mention other domains or platforms.
+Site-verified facts (use only these; NEVER invent other standards, certificate numbers, test reports or specifications): ${JSON.stringify(verifiedValues)}.`;
+      const resp = await ai.chat({ task: 'draft', system: 'Return only valid JSON. No markdown.', user: prompt, json: true, maxTokens: 4200 });
       if (Array.isArray(resp.blocks) && resp.blocks.length) {
         content = {
           blocks: resp.blocks,
           faqs: Array.isArray(resp.faqs) ? resp.faqs : [],
-          links: localContent(page, cfg, allPages, index).links,
+          links: internalLinksFor(page, allPages, index),
           wordCount: resp.blocks.reduce((n, b) => n + String(b.p || '').split(/\s+/).length, 0)
         };
         engine = 'ai';
@@ -526,7 +506,13 @@ Site-verified facts (use only these; NEVER invent other standards, certificate n
       log({ level: 'warn', scope: 'content', targetId: page.site_id, action: 'draft.ai.fail', message: `AI 初稿失败，回退本地引擎: ${err.message}` });
     }
   }
-  if (!content) content = localContent(page, cfg, allPages, index);
+  if (!content) content = localContent(page, cfg, allPages, index, { facts: factsCtx });
+  if (content.insufficientData) {
+    run("UPDATE pages SET status='failed', quality_score=0, updated_at=? WHERE id=?", [now(), page.id]);
+    log({ level: 'warn', scope: 'content', targetId: site.id, action: 'page.draft.no_verified_data',
+      message: `${page.path} 未生成：无已核验企业主体/证据/产品主数据，禁止用模板句块填充` });
+    return { pageId: page.id, path: page.path, status: 'failed', engine: 'none', qualityScore: 0, reason: content.reason };
+  }
 
   const draftPageRow = { ...page, content_json: JSON.stringify(content) };
   const html = renderPageHtml(profile, cfg, { page: draftPageRow, pagePath: page.path, cfg, profile, leadEndpoint: getSettingValue('lead_endpoint', '') });

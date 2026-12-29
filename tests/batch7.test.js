@@ -20,7 +20,7 @@ const BASE = `http://127.0.0.1:${PORT}`;
 const ADMIN_PASSWORD = 'batch7-test-pass';
 
 function cleanDb() {
-  for (const t of ['gsc_metrics', 'leads', 'evidence_items', 'site_entities', 'product_images', 'product_site_map', 'products', 'product_sources',
+  for (const t of ['fingerprints', 'gsc_metrics', 'leads', 'evidence_items', 'site_entities', 'product_images', 'product_site_map', 'products', 'product_sources',
     'design_profiles', 'pages', 'keyword_clusters', 'tasks', 'deployments', 'sites', 'accounts', 'logs', 'ai_providers', 'image_recipes']) {
     run(`DELETE FROM ${t}`);
   }

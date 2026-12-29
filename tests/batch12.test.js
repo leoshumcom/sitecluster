@@ -9,6 +9,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { run, get, all, now } = require('../server/db');
 const pipeline = require('../server/content-pipeline');
+const evidence = require('../server/evidence');
 
 let siteSeq = 0;
 function seedSite(prefix = 'growth-test') {
@@ -64,4 +65,34 @@ test('G1-3 站点地图优先规划真实指标关键词', async () => {
   const rows = all('SELECT keyword_id, path FROM pages WHERE site_id=? AND path<>?', [siteId, '/']);
   const kw = get('SELECT keyword FROM keyword_clusters WHERE id=?', [rows[0].keyword_id]);
   assert.equal(kw.keyword, 'verified high priority keyword');
+});
+
+test('G2-1 无已核验主数据/证据时本地引擎拒绝生成正文', async () => {
+  const siteId = seedSite('g21');
+  await pipeline.expandKeywords(siteId, { seed: 'industrial valves', targetCount: 5, useAi: false });
+  await pipeline.buildSitemap(siteId, { maxPages: 5 });
+  const page = get("SELECT * FROM pages WHERE site_id=? AND path<>?", [siteId, '/']);
+  const d = await pipeline.draftPage(page.id, { useAi: false });
+  assert.equal(d.status, 'failed');
+  assert.equal(d.reason, 'no_verified_data');
+  assert.equal(get('SELECT quality_score FROM pages WHERE id=?', [page.id]).quality_score, 0);
+});
+
+test('G2-2 有真实主数据时正文仅为事实型记录，无随机拼句与模板 FAQ', async () => {
+  const siteId = seedSite('g22');
+  evidence.upsertEntity(siteId, { legal_name: 'Nordic Valve GmbH', registration_no: 'HRB-123456', employees: '180', cert_numbers: ['ISO 9001:2015'] });
+  evidence.upsertEvidence(siteId, { kind: 'quality', title: 'Quality Control', slug: 'quality',
+    summary: '16 MPa test pressure', body: 'Every batch is tested at 16 MPa under ISO 9001:2015.',
+    facts: [{ label: 'Test Pressure', value: '16 MPa' }, { label: 'Standard', value: 'ISO 9001:2015' }] });
+  await pipeline.expandKeywords(siteId, { seed: 'industrial valves', targetCount: 8, useAi: false });
+  await pipeline.buildSitemap(siteId, { maxPages: 8 });
+  const d = await pipeline.draftBatch(siteId, { limit: 8, useAi: false });
+  assert.ok(d.passed >= 5, `本地事实型初稿通过 ${d.passed}/${d.attempted}`);
+  const page = get("SELECT * FROM pages WHERE site_id=? AND status='review' LIMIT 1", [siteId]);
+  const content = JSON.parse(page.content_json);
+  assert.equal(content.engine, 'data-local');
+  assert.equal(content.faqs.length, 0);
+  const text = content.blocks.map((b) => b.p).join(' ');
+  assert.match(text, /来源：/);
+  assert.doesNotMatch(text, /batch code|Reference parameters:|when sourcing/i, '不得出现随机句块残留');
 });
