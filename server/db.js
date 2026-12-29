@@ -427,6 +427,9 @@ ensureColumn('image_recipes', 'shadow', "INTEGER NOT NULL DEFAULT 0");
 ensureColumn('ai_providers', 'kind', "TEXT NOT NULL DEFAULT 'text' CHECK(kind IN ('text','image'))");
 ensureColumn('image_recipes', 'ai_enabled', 'INTEGER NOT NULL DEFAULT 0');
 ensureColumn('image_recipes', 'ai_prompt', "TEXT NOT NULL DEFAULT ''");
+// 关键词指标来源：拒绝伪造搜索量/难度，只有真实导入或 GSC 回填才视为 verified/gsc
+ensureColumn('keyword_clusters', 'metrics_source', "TEXT NOT NULL DEFAULT 'unverified' CHECK(metrics_source IN ('verified','gsc','ai_estimate','unverified'))");
+ensureColumn('keyword_clusters', 'metrics_updated_at', 'TEXT');
 // 兼容历史站点：把 config_json.lang 同步到一级字段
 for (const s of all('SELECT id, config_json FROM sites')) {
   try {

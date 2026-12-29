@@ -370,8 +370,22 @@ async function handleApi(req, res, url, preloadedBody) {
     log({ level: 'success', scope: 'content', targetId: site.id, action: 'design.regenerate', message: `${site.domain} 重建独立外观：${profile.name}` });
     return json(res, { item: profile });
   }
+  if (seg[0] === 'sites' && seg[2] === 'keywords' && seg[3] === 'stats' && method === 'GET') {
+    return json(res, pipeline.keywordStats(seg[1]));
+  }
+  if (seg[0] === 'sites' && seg[2] === 'keywords' && seg[3] === 'import' && method === 'POST') {
+    try {
+      const rows = body.rows !== undefined ? body.rows : (body.csv || body.json || body.text || '');
+      return json(res, pipeline.importKeywords(seg[1], rows, { metricsSource: body.metricsSource || 'verified' }));
+    } catch (err) { return fail(res, 400, err.message); }
+  }
   if (seg[0] === 'sites' && seg[2] === 'keywords' && method === 'GET') {
-    return json(res, { items: all('SELECT * FROM keyword_clusters WHERE site_id=? ORDER BY volume DESC, created_at ASC', [seg[1]]) });
+    return json(res, {
+      items: all(`SELECT * FROM keyword_clusters WHERE site_id=?
+        ORDER BY CASE metrics_source WHEN 'verified' THEN 3 WHEN 'gsc' THEN 2 WHEN 'ai_estimate' THEN 1 ELSE 0 END DESC,
+                 volume DESC, created_at ASC`, [seg[1]]),
+      stats: pipeline.keywordStats(seg[1])
+    });
   }
   if (seg[0] === 'sites' && seg[2] === 'keywords' && seg[3] === 'expand' && method === 'POST') {
     const t = enqueueContent('expand_keywords', seg[1], { options: body }, 5, `kw:${seg[1]}`);

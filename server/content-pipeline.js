@@ -73,7 +73,6 @@ function localKeywords(site, { seed, language = 'en', targetCount = 60 }) {
     const key = keyword.toLowerCase();
     if (used.has(key)) return;
     used.add(key);
-    const h = hashInt(`${site.domain}|${keyword}|${idx}`);
     out.push({
       keyword,
       cluster,
@@ -81,8 +80,10 @@ function localKeywords(site, { seed, language = 'en', targetCount = 60 }) {
       intent,
       region,
       language: lang,
-      volume: 120 + (h % 4800),
-      difficulty: Number((12 + (h % 680) / 10).toFixed(1))
+      // 本地扩词只提供词形，不伪造搜索量与难度；真实指标由导入或 GSC 回填
+      volume: 0,
+      difficulty: 0,
+      metrics_source: 'unverified'
     });
   };
 
@@ -125,8 +126,10 @@ Rules: every keyword MUST be written naturally in ${langName} (do not mix Englis
         intent: INTENTS.includes(k.intent) ? k.intent : 'commercial',
         region: String(k.region || '').trim(),
         language: lang,
-        volume: Math.max(0, Number(k.volume) || 0),
-        difficulty: Math.max(0, Math.min(100, Number(k.difficulty) || 0))
+        volume: Math.max(0, Math.round(Number(k.volume) || 0)),
+        difficulty: Math.max(0, Math.min(100, Number(k.difficulty) || 0)),
+        // AI 估算不是真实搜索数据，显式标记为 ai_estimate
+        metrics_source: Number(k.volume) > 0 ? 'ai_estimate' : 'unverified'
       }));
       if (keywords.length >= 5) engine = 'ai';
       else keywords = [];
@@ -140,9 +143,10 @@ Rules: every keyword MUST be written naturally in ${langName} (do not mix Englis
   let inserted = 0;
   for (const k of keywords) {
     if (get('SELECT id FROM keyword_clusters WHERE site_id=? AND lower(keyword)=lower(?)', [siteId, k.keyword])) continue;
-    run(`INSERT INTO keyword_clusters (id, site_id, seed, cluster, keyword, intent, page_type, language, region, volume, difficulty, status, created_at, updated_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,'planned',?,?)`,
-      [uid('kw'), siteId, baseSeed, k.cluster, k.keyword, k.intent, k.page_type, k.language, k.region, k.volume, k.difficulty, stamp, stamp]);
+    run(`INSERT INTO keyword_clusters (id, site_id, seed, cluster, keyword, intent, page_type, language, region, volume, difficulty, metrics_source, metrics_updated_at, status, created_at, updated_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'planned',?,?)`,
+      [uid('kw'), siteId, baseSeed, k.cluster, k.keyword, k.intent, k.page_type, k.language, k.region,
+        k.volume || 0, k.difficulty || 0, k.metrics_source || 'unverified', k.metrics_source && k.metrics_source !== 'unverified' ? stamp : null, stamp, stamp]);
     inserted++;
   }
   log({ level: 'success', scope: 'content', targetId: siteId, action: 'keywords.expand', message: `${site.domain} 扩展关键词：新增 ${inserted} 个（引擎 ${engine}，种子「${baseSeed}」）`, detail: { engine, seed: baseSeed, inserted } });
@@ -151,6 +155,120 @@ Rules: every keyword MUST be written naturally in ${langName} (do not mix Englis
 
 function countBy(sql, params = []) {
   return get(sql, params).n;
+}
+
+// ---------- 1b. 真实关键词指标导入（CSV / JSON / GSC 回填） ----------
+
+function parseCsvLine(line) {
+  const out = [];
+  let cur = '';
+  let quoted = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (quoted) {
+      if (ch === '"' && line[i + 1] === '"') { cur += '"'; i++; }
+      else if (ch === '"') quoted = false;
+      else cur += ch;
+    } else if (ch === '"') quoted = true;
+    else if (ch === ',') { out.push(cur.trim()); cur = ''; }
+    else cur += ch;
+  }
+  out.push(cur.trim());
+  return out;
+}
+
+function parseKeywordRows(input) {
+  let rows = input;
+  if (typeof input === 'string') {
+    const text = input.trim();
+    if (!text) return [];
+    if (text.startsWith('[') || text.startsWith('{')) {
+      const parsed = JSON.parse(text);
+      rows = Array.isArray(parsed) ? parsed : (parsed.keywords || parsed.items || []);
+    } else {
+      const lines = text.split(/\r?\n/).filter((l) => l.trim());
+      const header = parseCsvLine(lines.shift() || '').map((h) => h.toLowerCase().replace(/[^a-z0-9]/g, ''));
+      const idx = (names) => header.findIndex((h) => names.includes(h));
+      const iKw = idx(['keyword', 'keywords', '关键词', 'term', 'query']);
+      // 兼容中英文表头；找不到关键词列时默认第一列
+      const kwCol = iKw >= 0 ? iKw : 0;
+      const cols = {
+        volume: idx(['volume', 'searchvolume', 'searches', '搜索量', '月搜索量']),
+        difficulty: idx(['difficulty', 'kd', '难度']),
+        cluster: idx(['cluster', 'topic', '簇', '主题']),
+        intent: idx(['intent', '意图']),
+        page_type: idx(['pagetype', 'type', '页面类型']),
+        region: idx(['region', 'country', '地区']),
+        language: idx(['language', 'lang', '语种'])
+      };
+      rows = lines.map((line) => {
+        const cells = parseCsvLine(line);
+        const row = { keyword: cells[kwCol] || '' };
+        for (const [k, i] of Object.entries(cols)) if (i >= 0 && cells[i] !== undefined) row[k] = cells[i];
+        return row;
+      });
+    }
+  }
+  if (!Array.isArray(rows)) throw new Error('关键词数据必须是数组、JSON 或 CSV 文本');
+  return rows.filter((r) => r && String(r.keyword || '').trim());
+}
+
+function importKeywords(siteId, input, { metricsSource = 'verified' } = {}) {
+  const site = get('SELECT id FROM sites WHERE id=?', [siteId]);
+  if (!site) throw new Error('站点不存在');
+  if (!['verified', 'gsc'].includes(metricsSource)) throw new Error('导入指标来源必须为 verified 或 gsc');
+  const rows = parseKeywordRows(input);
+  const stamp = now();
+  let inserted = 0;
+  let updated = 0;
+  let skipped = 0;
+  for (const raw of rows) {
+    const keyword = String(raw.keyword || '').trim();
+    if (!keyword) { skipped++; continue; }
+    const volume = Math.max(0, Math.round(Number(raw.volume ?? 0) || 0));
+    const difficulty = Math.max(0, Math.min(100, Number(raw.difficulty ?? 0) || 0));
+    const patch = {
+      cluster: String(raw.cluster || '').trim(),
+      intent: INTENTS.includes(raw.intent) ? raw.intent : undefined,
+      page_type: PAGE_TYPES.includes(raw.page_type || raw.pageType) ? (raw.page_type || raw.pageType) : undefined,
+      region: String(raw.region || '').trim(),
+      language: raw.language ? i18n.normalizeLang(raw.language) || i18n.legacyLang(raw.language) : undefined
+    };
+    const existing = get('SELECT id, cluster FROM keyword_clusters WHERE site_id=? AND lower(keyword)=lower(?)', [siteId, keyword]);
+    if (existing) {
+      const sets = ['volume=?', 'difficulty=?', 'metrics_source=?', 'metrics_updated_at=?', 'updated_at=?'];
+      const params = [volume, difficulty, metricsSource, stamp, stamp];
+      for (const key of ['cluster', 'intent', 'page_type', 'region', 'language']) {
+        if (patch[key]) { sets.push(`${key}=?`); params.push(patch[key]); }
+      }
+      run(`UPDATE keyword_clusters SET ${sets.join(',')} WHERE id=?`, [...params, existing.id]);
+      updated++;
+    } else {
+      run(`INSERT INTO keyword_clusters (id, site_id, seed, cluster, keyword, intent, page_type, language, region, volume, difficulty, metrics_source, metrics_updated_at, status, created_at, updated_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'planned',?,?)`,
+        [uid('kw'), siteId, patch.cluster || keyword, patch.cluster || '', keyword,
+          patch.intent || 'commercial', patch.page_type || 'cluster', patch.language || 'en', patch.region || '',
+          volume, difficulty, metricsSource, stamp, stamp, stamp]);
+      inserted++;
+    }
+  }
+  log({ level: 'success', scope: 'content', targetId: siteId, action: 'keywords.import',
+    message: `导入真实关键词指标：新增 ${inserted}，更新 ${updated}，跳过 ${skipped}（来源 ${metricsSource}）`,
+    detail: { inserted, updated, skipped, metricsSource } });
+  return { siteId, inserted, updated, skipped, total: rows.length, metricsSource, stats: keywordStats(siteId) };
+}
+
+function keywordStats(siteId) {
+  const rows = all('SELECT metrics_source, COUNT(*) AS n, SUM(volume) AS volume FROM keyword_clusters WHERE site_id=? GROUP BY metrics_source', [siteId]);
+  const bySource = { verified: 0, gsc: 0, ai_estimate: 0, unverified: 0 };
+  let volume = 0;
+  let total = 0;
+  for (const r of rows) {
+    bySource[r.metrics_source] = r.n;
+    total += r.n;
+    volume += r.volume || 0;
+  }
+  return { total, volume, bySource, verifiedCoverage: total ? Number(((bySource.verified + bySource.gsc) / total).toFixed(3)) : 0 };
 }
 
 // ---------- 2. 站点地图与页面大纲 ----------
@@ -195,7 +313,10 @@ async function buildSitemap(siteId, { maxPages = 1200, useAi = false } = {}) {
       [uid('pg'), siteId, '/', cfg.seo?.title || cfg.brand, cfg.seo?.description || cfg.tagline || '', profile.id, stamp, stamp]);
   }
 
-  const keywords = all("SELECT * FROM keyword_clusters WHERE site_id=? AND status='planned' ORDER BY volume DESC, created_at ASC LIMIT ?", [siteId, limit]);
+  // 真实指标优先规划：verified > gsc > ai_estimate > unverified，同级别按搜索量降序
+  const keywords = all(`SELECT * FROM keyword_clusters WHERE site_id=? AND status='planned'
+    ORDER BY CASE metrics_source WHEN 'verified' THEN 3 WHEN 'gsc' THEN 2 WHEN 'ai_estimate' THEN 1 ELSE 0 END DESC,
+             volume DESC, created_at ASC LIMIT ?`, [siteId, limit]);
   const existingPaths = new Set(all('SELECT path FROM pages WHERE site_id=?', [siteId]).map((p) => p.path));
   let created = 0;
   for (let i = 0; i < keywords.length; i++) {
@@ -497,6 +618,7 @@ function contentStats(siteId) {
 }
 
 module.exports = {
-  expandKeywords, buildSitemap, draftPage, draftBatch, reviewPages, contentStats,
+  expandKeywords, importKeywords, parseKeywordRows, keywordStats,
+  buildSitemap, draftPage, draftBatch, reviewPages, contentStats,
   syncPageCount, localKeywords, localOutline, pathForKeyword
 };

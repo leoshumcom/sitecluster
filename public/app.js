@@ -416,6 +416,7 @@ async function renderContent() {
     </div><small>骨架 ${esc(site.design_skeleton || '待生成')} · AI ${stats.aiConfigured ? '已接入' : '本地引擎'}</small></div>
     <div class="card-body"><div class="toolbar-group" style="flex-wrap:wrap">
       <button class="btn btn-sm btn-primary" data-act="kw-expand" data-id="${site.id}">AI 自主扩词</button>
+      <button class="btn btn-sm" data-act="kw-import" data-id="${site.id}">导入真实词库</button>
       <button class="btn btn-sm" data-act="map-build" data-id="${site.id}">生成站点地图/大纲</button>
       <button class="btn btn-sm" data-act="pages-draft" data-id="${site.id}">生成初稿（20 页）</button>
       <button class="btn btn-sm" data-act="pages-approve" data-id="${site.id}">审核通过全部待审</button>
@@ -447,10 +448,10 @@ async function renderContent() {
       </tr>`; }).join('')}
       </tbody></table></div>` : '<div class="empty"><strong>还没有页面大纲</strong>点击「AI 自主扩词」→「生成站点地图/大纲」</div>'}
     </div>
-    <div class="card"><div class="card-head"><h2>关键词簇（前 60）</h2><small>共 ${keywords.items.length} 个关键词</small></div>
-      ${keywords.items.length ? `<div class="table-wrap"><table><thead><tr><th>关键词</th><th>簇</th><th>类型</th><th>意图</th><th>搜索量</th><th>难度</th><th>状态</th></tr></thead><tbody>
-      ${keywords.items.slice(0, 60).map((k) => `<tr><td>${esc(k.keyword)}</td><td class="sub">${esc(k.cluster)}</td><td>${badge(k.page_type, 'plain')}</td><td>${esc(k.intent)}</td><td>${k.volume}</td><td>${k.difficulty}</td><td>${statusLabel(k.status)}</td></tr>`).join('')}
-      </tbody></table></div>` : '<div class="empty">还没有关键词，先执行扩词</div>'}
+    <div class="card"><div class="card-head"><h2>关键词簇（前 60）</h2><small>共 ${keywords.items.length} 个关键词 · 真实指标覆盖 ${Math.round((keywords.stats?.verifiedCoverage || 0) * 100)}%（verified ${keywords.stats?.bySource?.verified || 0} / GSC ${keywords.stats?.bySource?.gsc || 0} / AI 估算 ${keywords.stats?.bySource?.ai_estimate || 0} / 未验证 ${keywords.stats?.bySource?.unverified || 0}）</small></div>
+      ${keywords.items.length ? `<div class="table-wrap"><table><thead><tr><th>关键词</th><th>簇</th><th>类型</th><th>意图</th><th>搜索量</th><th>难度</th><th>指标来源</th><th>状态</th></tr></thead><tbody>
+      ${keywords.items.slice(0, 60).map((k) => `<tr><td>${esc(k.keyword)}</td><td class="sub">${esc(k.cluster)}</td><td>${badge(k.page_type, 'plain')}</td><td>${esc(k.intent)}</td><td>${k.volume || '—'}</td><td>${k.difficulty || '—'}</td><td>${badge(k.metrics_source || 'unverified', 'plain')}</td><td>${statusLabel(k.status)}</td></tr>`).join('')}
+      </tbody></table></div>` : '<div class="empty">还没有关键词，先执行扩词或导入真实词库</div>'}
     </div>`;
   $('#contentStatusFilter').addEventListener('change', (e) => { state.contentStatus = e.target.value; renderContent(); });
 }
@@ -1078,6 +1079,14 @@ function siteForm(site = null, presetTemplate = '') {
     <button class="btn btn-primary" data-act="save-site" data-id="${s.id || ''}">保存</button>`);
 }
 
+function keywordImportForm(siteId) {
+  modal('导入真实关键词指标（CSV / JSON）', `
+    <form id="kwImportForm" data-site-id="${esc(siteId)}">
+      <p class="sub">支持 Ahrefs / Semrush / Google 关键词规划师导出的 CSV，表头：keyword,volume,difficulty,cluster,intent,page_type,region,language。没有真实数据的词请留空搜索量，系统不再伪造指标。</p>
+      <textarea id="kwImportText" class="input" rows="10" placeholder="keyword,volume,difficulty,cluster,intent,page_type,region&#10;precision cnc machining,2400,38,CNC,commercial,product,Germany"></textarea>
+    </form>`, `<button class="btn btn-primary" data-act="save-kw-import">导入并标记 verified</button>`, true);
+}
+
 function leadSimulateForm() {
   const defaultSite = state.sites[0];
   modal('模拟公网表单提交', `
@@ -1401,6 +1410,16 @@ async function runAction(btn) {
       const r = await api(`/api/sites/${id}/keywords/expand`, { method: 'POST', body: { seed: state.sites.find((s) => s.id === id)?.name || '', targetCount: 60 } });
       toast(r.deduped ? '扩词任务已在队列中' : '扩词任务已入队，完成后可在页面查看关键词簇', 'ok');
       return render();
+    }
+    if (act === 'kw-import') return keywordImportForm(id);
+    if (act === 'save-kw-import') {
+      const siteId = $('#kwImportForm').dataset.siteId;
+      const text = $('#kwImportText').value.trim();
+      if (!text) return toast('请粘贴 CSV 或 JSON 关键词数据', 'err');
+      const r = await api(`/api/sites/${siteId}/keywords/import`, { method: 'POST', body: { csv: text } });
+      closeModal();
+      toast(`已导入真实词库：新增 ${r.inserted}，更新 ${r.updated}（真实指标覆盖 ${Math.round(r.stats.verifiedCoverage * 100)}%）`, 'ok');
+      return renderContent();
     }
     if (act === 'map-build') {
       const r = await api(`/api/sites/${id}/pages/build`, { method: 'POST', body: { maxPages: 1200 } });
