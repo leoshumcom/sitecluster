@@ -199,12 +199,15 @@ class CloudflareClient {
   async uploadAssetBatch(accountId, projectName, uploads = [], manifest = {}) {
     if (uploads.length) {
       const token = await this.getUploadToken(accountId, projectName);
+      // CF returns { jwt: "..." } (or a raw string on older API shapes).
+      const jwt = typeof token === 'string' ? token : (token?.jwt || token?.upload_token || '');
+      if (!jwt) throw new CloudflareError('Pages upload-token missing jwt', { path: `/accounts/${accountId}/pages/projects/${projectName}/upload-token` });
       // Chunk uploads to respect request size limits (KV bulk write max ~5MB per request).
       const batchSize = 50;
       for (let i = 0; i < uploads.length; i += batchSize) {
         await this.request('POST', '/pages/assets/upload', {
           body: uploads.slice(i, i + batchSize),
-          headers: { Authorization: `Bearer ${token}` },
+          headers: { Authorization: `Bearer ${jwt}` },
           timeoutMs: 60000
         });
       }
