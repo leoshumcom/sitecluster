@@ -162,11 +162,18 @@ test('事实核验：密度、编造标准号/证书号/规格数值硬拦截与
   run("INSERT INTO sites (id,name,domain,account_id,project_name,template_id,lang,status,onboarding_status,created_at,updated_at) VALUES ('site_b7_en','Nordic Valve','nordic-valve.com','acc_b7','nordic-valve-en','manufacturing','en','pending','registered',?,?)", [stamp, stamp]);
   evidence.upsertEntity('site_b7_en', {
     legal_name: 'Nordic Valve GmbH', registration_no: 'HRB-123456', factory_area: '12,000 m²',
+    address: 'Hafenstrasse 8, Hamburg, Germany', phone: '+49 40 5550188', email: 'export@nordic-valve.example',
+    year_established: '1998', export_markets: 'Europe, Middle East, North America',
     employees: '180', cert_numbers: ['ISO 9001:2015', 'TUV-2024-88421']
   });
   evidence.upsertEvidence('site_b7_en', { kind: 'quality', title: 'Quality Control', slug: 'quality',
-    summary: '16 MPa test pressure', body: 'Every batch is tested at 16 MPa under ISO 9001:2015.',
-    facts: [{ label: 'Test Pressure', value: '16 MPa' }, { label: 'Standard', value: 'ISO 9001:2015' }] });
+    summary: 'Pressure and dimensional inspection records archived for every production batch.',
+    body: 'Every batch is pressure tested at 16 MPa under ISO 9001:2015 before release. Dimensional readings, material certificates and the responsible production line are linked to the batch number so that buyers can reconcile each shipment with its inspection report.',
+    facts: [
+      { label: 'Test Pressure', value: '16 MPa' }, { label: 'Standard', value: 'ISO 9001:2015' },
+      { label: 'Tolerance', value: '+/-0.02 mm' }, { label: 'Sampling', value: 'AQL 1.0' },
+      { label: 'Traceability', value: 'batch-level QC record' }, { label: 'Lead Time', value: '21 days' }
+    ] });
   const kw = await pipeline.expandKeywords('site_b7_en', { targetCount: 8, useAi: false });
   assert.ok(kw.inserted >= 8);
   const sm = await pipeline.buildSitemap('site_b7_en', { maxPages: 10 });

@@ -371,9 +371,10 @@ function collectSiteFacts(siteId) {
   const structured = [];
   for (const f of raw) {
     const value = String(f.value || '').replace(/\s+/g, ' ').trim();
-    if (!value || value.length < 2 || value.length > 180) continue;
+    if (!value || value.length < 2 || value.length > 300) continue;
     const source = String(f.source || '');
-    const isStructured = source.startsWith('product.') || source.startsWith('entity.') || source.includes('.fact.');
+    const isStructured = source.startsWith('product.') || source.startsWith('entity.')
+      || source.includes('.fact.') || /^evidence\.[a-z_]+\.(summary|body)$/.test(source);
     if (!isStructured) continue;
     const key = value.toLowerCase();
     if (seen.has(key)) continue;
@@ -403,36 +404,67 @@ function localContent(page, cfg, allPages, index, ctx = {}) {
   }
 
   // 按主题把已核验事实分配到各章节，每条事实只出现一次，杜绝跨页句块重复
+  const entity = data.entity || {};
+  const entityRows = [
+    ['legal_name', 'Legal name', '企业法定名称'], ['registration_no', 'Registration ID', '注册号'],
+    ['address', 'Plant address', '工厂地址'], ['phone', 'Contact phone', '联系电话'],
+    ['email', 'Contact email', '联系邮箱'], ['tax_id', 'Tax ID', '税号'],
+    ['year_established', 'Established', '成立年份'],
+    ['factory_area', 'Factory area', '厂房面积'], ['employees', 'Employees', '员工人数'],
+    ['export_markets', 'Export markets', '出口市场']
+  ].filter(([k]) => entity[k]);
+  const certList = Array.isArray(entity.cert_numbers) ? entity.cert_numbers : [];
+  const entitySummary = entityRows.length || certList.length
+    ? `${isZh ? '企业主体核验记录' : 'Verified company entity'}: ${entityRows.map(([k, en, zh]) => `${isZh ? zh : en} ${entity[k]}`).join('; ')}${certList.length ? `; ${isZh ? '认证编号' : 'Certifications'} ${certList.join(', ')}` : ''} (来源: entity).`
+    : '';
+
+  // 每页按页面 ID 旋转事实子集：固定取 1 条长证据正文 + 多数短事实，既保证每页信息量，又避免跨页复述同一段介绍
+  const rotatePick = (arr, key, count) => {
+    if (!arr.length) return [];
+    const off = hashInt(`${page.id}:${key}`) % arr.length;
+    return [...arr.slice(off), ...arr.slice(0, off)].slice(0, Math.min(arr.length, count));
+  };
+  const longFacts = facts.filter((f) => f.value.length > 90);
+  const shortFacts = facts.filter((f) => f.value.length <= 90);
+  const chosen = [
+    ...rotatePick(longFacts, 'long', 1),
+    ...rotatePick(shortFacts, 'short', Math.max(6, Math.ceil(shortFacts.length * 0.7)))
+  ];
+  const includeEntity = hashInt(`${page.id}:ent`) % 2 === 0;
+
   const blocks = [];
   // 不写跨页/跨站重复的固定导语；每章仅围绕关键词与该章已核验事实展开
   const head = isZh ? `「${kw}」已核验记录：` : `Published records for "${kw}":`;
-  const perSection = Math.max(1, Math.ceil(facts.length / sections.length));
+  const perSection = Math.max(1, Math.ceil(chosen.length / sections.length));
   let cursor = 0;
   for (let s = 0; s < sections.length; s++) {
-    const slice = facts.slice(cursor, cursor + perSection);
+    const slice = chosen.slice(cursor, cursor + perSection);
     cursor += slice.length;
     const sentences = [s === 0 ? head : `${sections[s]} — ${kw}:`];
+    if (s === 0 && includeEntity && entitySummary) sentences.push(entitySummary);
     for (const f of slice) {
       sentences.push(`${f.value}（来源：${f.source}）。`);
     }
     if (s === sections.length - 1 && products.length) {
-      const lines = products.slice(0, 3).map((p) => {
+      const offset = hashInt(`${page.id}:prod`) % products.length;
+      const lines = [0, 1, 2].map((i) => products[(offset + i) % products.length]).filter(Boolean).map((p) => {
         const specs = parseJson(p.specs_json, {});
-        const pairs = Object.entries(specs).slice(0, 3).map(([k, v]) => `${k}: ${v}`).join('; ');
-        return `${p.title || p.sku}${p.moq ? ` (MOQ ${p.moq})` : ''}${pairs ? ` — ${pairs}` : ''}`;
+        const pairs = Object.entries(specs).slice(0, 6).map(([k, v]) => `${k}: ${v}`).join('; ');
+        const apps = Array.isArray(p.applications) ? p.applications.slice(0, 3).join(', ') : '';
+        return `${p.title || p.sku} (SKU ${p.sku})${p.moq ? `, MOQ ${p.moq}` : ''}${p.lead_time ? `, lead time ${p.lead_time}` : ''}${pairs ? `, specs: ${pairs}` : ''}${apps ? `, applications: ${apps}` : ''}`;
       });
-      sentences.push(`相关产品主数据：${lines.join('；')}。`);
+      sentences.push(`Product master data: ${lines.join(' | ')} (来源: product_site_map).`);
     }
     blocks.push({ h: sections[s], p: sentences.join(' ') });
   }
-  if (cursor < facts.length) {
-    blocks[blocks.length - 1].p += ' ' + facts.slice(cursor).map((f) => `${f.value}（来源：${f.source}）。`).join(' ');
+  if (cursor < chosen.length) {
+    blocks[blocks.length - 1].p += ' ' + chosen.slice(cursor).map((f) => `${f.value}（来源：${f.source}）。`).join(' ');
   }
 
   // 本地引擎不生成模板 FAQ 答案；FAQ 仅在 AI 初稿或人工录入时产生
   const faqs = [];
   const links = internalLinksFor(page, allPages, index);
-  return { insufficientData: false, engine: 'data-local', blocks, faqs, links, wordCount: blocks.reduce((n, b) => n + b.p.split(/\s+/).length, 0) };
+  return { insufficientData: false, engine: 'data-local', blocks, faqs, links, wordCount: factChecker.wordCount(blocks.map((b) => `${b.h} ${b.p}`).join(' ')) };
 }
 
 function internalLinksFor(page, allPages, index) {
@@ -446,20 +478,77 @@ function internalLinksFor(page, allPages, index) {
   return links;
 }
 
-function qualityScore(page, html, content, audit) {
+const BOILERPLATE_RE = /when sourcing|before issuing a purchase order|documented incoming inspection|we verify material certificates|reference parameters:|batch code|可核验事实：|确保到岸总成本可控/gi;
+
+function qualityMetrics(page, html, content, audit, factCheck = {}) {
+  const blocks = Array.isArray(content.blocks) ? content.blocks : [];
+  const paragraphs = blocks.map((b) => String((typeof b === 'string' ? b : b.p) || '').trim()).filter(Boolean);
+  const text = paragraphs.join(' ');
+  const words = factChecker.wordCount(text);
   const kw = String(page.title || '').toLowerCase();
-  const first = String(content.blocks?.[0]?.p || '').toLowerCase();
-  const words = content.wordCount || 0;
+  const kwTokens = kw.replace(/[^a-z0-9\u4e00-\u9fff\s]/g, '').split(/\s+/).filter((t) => t.length >= 3);
+  const first = (paragraphs[0] || '').toLowerCase();
+  const kwInLead = kwTokens.length > 0 && kwTokens.some((t) => first.includes(t));
+  const kwInHeadings = kwTokens.length > 0 && blocks.some((b) => String(b.h || '').toLowerCase().includes(kwTokens[0]));
+
+  // 5-gram 唯一率 + 段落去重：识别站内/跨页模板复制
+  const tokens = text.toLowerCase().match(/[a-z0-9]{2,}|[\u4e00-\u9fff]/g) || [];
+  const grams = new Set();
+  let gramTotal = 0;
+  for (let i = 0; i <= tokens.length - 5; i++) { grams.add(tokens.slice(i, i + 5).join(' ')); gramTotal++; }
+  const uniqueness = gramTotal ? Number((grams.size / gramTotal).toFixed(3)) : 0;
+  const paraDup = paragraphs.length ? Number((1 - new Set(paragraphs).size / paragraphs.length).toFixed(3)) : 1;
+  const templateHits = (text.match(BOILERPLATE_RE) || []).length;
+  const sourceTags = (text.match(/来源：/g) || []).length;
+  const grounded = Boolean((factCheck.hasSource && factCheck.factCount >= 2) || sourceTags >= 2);
+  const faqs = (content.faqs || []).filter((f) => String(f.a || '').trim().length >= 40);
+  const links = (content.links || []).filter((l) => l && l.path && l.path !== page.path);
+  const distinctHeadings = new Set(blocks.map((b) => String(b.h || '').trim().toLowerCase()).filter(Boolean)).size;
+
   let score = 0;
-  if (page.title && page.title.length >= 8) score += 20;
-  if (page.meta_description && page.meta_description.length >= 40) score += 15;
-  if (kw && first.includes(kw.split(' ')[0])) score += 15;
-  if (words >= 120) score += 20;
-  else if (words >= 70) score += 10;
-  if ((content.faqs || []).length >= 2) score += 10;
-  if ((content.links || []).length >= 2) score += 10;
-  if (audit.pass) score += 10;
-  return Math.min(100, score);
+  if (page.title && page.title.length >= 8) score += 15;
+  if (page.meta_description && page.meta_description.length >= 40) score += 10;
+  if (kwInLead) score += 10;
+  if (kwInHeadings) score += 5;
+  if (words >= 300) score += 25;
+  else if (words >= 180) score += 18;
+  else if (words >= 120) score += 12;
+  else if (words >= 70) score += 5;
+  if (grounded) score += 15;
+  if (uniqueness >= 0.85 && paraDup <= 0.1 && templateHits === 0) score += 10;
+  else if (uniqueness >= 0.7 && templateHits <= 1) score += 5;
+  if (faqs.length >= 2) score += 5;
+  if (links.length >= 3) score += 5;
+  if (audit.pass) score += 5;
+  score = Math.min(100, score);
+
+  const reasons = [];
+  if (!audit.pass) reasons.push(...(audit.violations || ['性能预算未通过']));
+  if (words < 120) reasons.push(`正文 ${words} 词低于 120 词下限`);
+  if (!grounded) reasons.push('正文缺少可核验事实或来源标注');
+  if (uniqueness < 0.7 || templateHits > 1) reasons.push(`模板化过高（5-gram 唯一率 ${uniqueness}，命中 ${templateHits} 处套路句）`);
+  if (distinctHeadings < 2) reasons.push('章节标题不足 2 个');
+  if (links.length < 3) reasons.push(`有效内链仅 ${links.length} 条`);
+  return {
+    score,
+    passed: reasons.length === 0 && score >= 70,
+    threshold: 70,
+    words,
+    grounded,
+    uniqueness,
+    paraDup,
+    templateHits,
+    sourceTags,
+    kwInLead,
+    distinctHeadings,
+    links: links.length,
+    faqs: faqs.length,
+    reasons
+  };
+}
+
+function qualityScore(page, html, content, audit, factCheck) {
+  return qualityMetrics(page, html, content, audit, factCheck).score;
 }
 
 async function draftPage(pageId, { useAi = true } = {}) {
@@ -524,8 +613,10 @@ Site-verified facts (use only these; NEVER invent other standards, certificate n
   const factText = fullArticleHtml.replace(/<[^>]+>/g, ' ').replace(/&[a-z#0-9]+;/gi, ' ');
   const langCheck = i18n.checkLanguageConsistency(articleText, langCode);
   const factCheck = factChecker.checkFacts({ siteId: site.id, pageType: page.page_type, productId: page.product_id, text: factText });
-  const qScore = qualityScore(page, html, content, audit);
-  const pass = sim.pass && audit.pass && langCheck.ok && qScore >= 60 && factCheck.passed;
+  const q = qualityMetrics(page, html, content, audit, factCheck);
+  const qScore = q.score;
+  const pass = sim.pass && audit.pass && langCheck.ok && factCheck.passed
+    && factCheck.hasSource && factCheck.factCount >= 2 && q.passed;
   const status = pass ? 'review' : 'failed';
   const stamp = now();
 
@@ -538,9 +629,10 @@ Site-verified facts (use only these; NEVER invent other standards, certificate n
     pruneFingerprints(site.id, page.id);
     storeFingerprint({ siteId: site.id, pageId: page.id, scope: 'page', html });
   }
+  const qualityNote = q.passed ? '质量门禁通过' : q.reasons.join(';');
   log({ level: pass ? 'success' : 'warn', scope: 'content', targetId: site.id, action: 'page.draft',
-    message: `${page.path} 初稿${pass ? '完成' : '未通过质检'}（${engine}，语种 ${langName}，质量 ${qScore}，相似度 ${sim.score}，事实密度 ${factCheck.per100Words}/100词，${langCheck.ok ? '语种一致' : langCheck.reason}，${factCheck.passed ? '事实核验通过' : factCheck.warnings.join(';')}，${audit.pass ? '性能达标' : audit.violations.join(';')}）` });
-  return { pageId: page.id, path: page.path, status, engine, qualityScore: qScore, similarity: sim, audit, languageCheck: langCheck, factCheck };
+    message: `${page.path} 初稿${pass ? '完成' : '未通过质检'}（${engine}，语种 ${langName}，质量 ${qScore}，相似度 ${sim.score}，事实密度 ${factCheck.per100Words}/100词，${langCheck.ok ? '语种一致' : langCheck.reason}，${factCheck.passed ? '事实核验通过' : factCheck.warnings.join(';')}，${qualityNote}，${audit.pass ? '性能达标' : audit.violations.join(';')}）` });
+  return { pageId: page.id, path: page.path, status, engine, qualityScore: qScore, quality: q, similarity: sim, audit, languageCheck: langCheck, factCheck };
 }
 
 function getSettingValue(key, fallback = '') {
@@ -605,6 +697,6 @@ function contentStats(siteId) {
 
 module.exports = {
   expandKeywords, importKeywords, parseKeywordRows, keywordStats,
-  buildSitemap, draftPage, draftBatch, reviewPages, contentStats,
+  buildSitemap, draftPage, draftBatch, reviewPages, contentStats, qualityMetrics,
   syncPageCount, localKeywords, localOutline, pathForKeyword
 };

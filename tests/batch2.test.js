@@ -14,16 +14,24 @@ const gsc = require('../server/gsc');
 const ai = require('../server/ai');
 
 function cleanDb() {
-  for (const t of ['fingerprints', 'gsc_metrics', 'leads', 'design_profiles', 'pages', 'keyword_clusters', 'tasks', 'deployments', 'sites', 'accounts', 'logs']) run(`DELETE FROM ${t}`);
+  for (const t of ['fingerprints', 'gsc_metrics', 'leads', 'design_profiles', 'pages', 'keyword_clusters', 'tasks', 'deployments', 'sites', 'accounts', 'logs', 'site_entities', 'evidence_items']) run(`DELETE FROM ${t}`);
   run("DELETE FROM settings WHERE key LIKE 'ai_%'");
   const stamp = new Date().toISOString();
   run("INSERT INTO accounts (id, name, mode, status, site_quota, page_quota, created_at, updated_at) VALUES ('acc_t','Test','demo','active',20,50000,?,?)", [stamp, stamp]);
   run("INSERT INTO sites (id, name, domain, account_id, project_name, template_id, status, created_at, updated_at) VALUES ('site_t','TestBrand','test-brand.com','acc_t','test-brand','manufacturing','pending',?,?)", [stamp, stamp]);
   run("INSERT INTO sites (id, name, domain, account_id, project_name, template_id, status, created_at, updated_at) VALUES ('site_o','OtherBrand','other-brand.com','acc_t','other-brand','manufacturing','pending',?,?)", [stamp, stamp]);
-  evidence.upsertEntity('site_t', { legal_name: 'TestBrand Industrial GmbH', registration_no: 'HRB-99881', employees: '120', cert_numbers: ['ISO 9001:2015'] });
+  evidence.upsertEntity('site_t', { legal_name: 'TestBrand Industrial GmbH', registration_no: 'HRB-99881',
+    address: 'Industriestrasse 12, Stuttgart, Germany', phone: '+49 711 5550190', email: 'sales@testbrand.example',
+    year_established: '2004', factory_area: '12,000 m2', employees: '120', export_markets: 'EU, North America, Asia',
+    cert_numbers: ['ISO 9001:2015'] });
   evidence.upsertEvidence('site_t', { kind: 'quality', title: 'Factory Test Procedure', slug: 'factory-test',
-    summary: 'Batch inspection', body: 'Every batch is checked before shipment.',
-    facts: [{ label: 'Test Pressure', value: '16 MPa' }, { label: 'Tolerance', value: '+/-0.02 mm' }] });
+    summary: 'Incoming material, in-process and pre-shipment inspection records archived per batch.',
+    body: 'Every production batch is checked against the confirmed drawing before shipment. Inspection records link material certificates, dimensional readings and pressure test results to the batch number and responsible production line. Customers can request the complete report with the shipment documents.',
+    facts: [
+      { label: 'Test Pressure', value: '16 MPa' }, { label: 'Tolerance', value: '+/-0.02 mm' },
+      { label: 'Inspection Standard', value: 'ISO 9001:2015' }, { label: 'Sampling', value: 'AQL 1.0' },
+      { label: 'Traceability', value: 'batch-level QC record' }, { label: 'Lead Time', value: '18 days' }
+    ] });
 }
 
 test('独立设计骨架：六套产出互不相同且无平台标记', () => {
