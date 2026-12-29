@@ -9,6 +9,7 @@ const i18n = require('./i18n');
 const pipeline = require('./content-pipeline');
 const { generateProfile, getActiveProfile, listProfiles } = require('./design');
 const gsc = require('./gsc');
+const growth = require('./growth');
 const onboarding = require('./onboarding');
 const scheduler = require('./scheduler');
 const {
@@ -25,6 +26,7 @@ const evidence = require('./evidence');
 const factChecker = require('./fact-check');
 require('./content-tasks');
 require('./product-tasks');
+require('./growth-tasks');
 
 function enqueueContent(type, siteId, payload = {}, priority = 0, dedupeKey = null) {
   const site = get('SELECT * FROM sites WHERE id=?', [siteId]);
@@ -463,6 +465,48 @@ async function handleApi(req, res, url, preloadedBody) {
       const days = Number(body.days) || 7;
       return json(res, body.siteId ? await gsc.syncSite(body.siteId, { days }) : await gsc.syncAll({ days, siteIds: body.siteIds }));
     } catch (err) { return fail(res, 400, err.message); }
+  }
+
+  // --- 增长闭环：GSC 10 站接入 / 索引覆盖率 / 抓取统计 / 排名追踪 / 外链 / 衰减复盘 ---
+  if (path === '/api/growth/overview' && method === 'GET') {
+    try { return json(res, growth.growthOverview(url.searchParams.get('siteId'), { windowDays: Number(url.searchParams.get('windowDays')) || 30 })); }
+    catch (err) { return fail(res, 400, err.message); }
+  }
+  if (path === '/api/growth/readiness' && method === 'GET') {
+    return json(res, growth.gscReadiness());
+  }
+  if (path === '/api/growth/gsc/sync' && method === 'POST') {
+    try { return json(res, await growth.syncGscGrowth(body.siteId, { days: Number(body.days) || 7 })); }
+    catch (err) { return fail(res, 400, err.message); }
+  }
+  if (path === '/api/growth/index-coverage' && method === 'GET') {
+    try { return json(res, growth.indexCoverage(url.searchParams.get('siteId'))); }
+    catch (err) { return fail(res, 400, err.message); }
+  }
+  if (path === '/api/growth/rank' && method === 'GET') {
+    return json(res, growth.rankReport(url.searchParams.get('siteId')));
+  }
+  if (path === '/api/growth/rank/track' && method === 'POST') {
+    try { return json(res, growth.setTrackedKeyword(body.siteId, body.keyword, body.targetPosition)); }
+    catch (err) { return fail(res, 400, err.message); }
+  }
+  if (path === '/api/growth/decay' && method === 'GET') {
+    return json(res, growth.decayReview(url.searchParams.get('siteId'), { windowDays: Number(url.searchParams.get('windowDays')) || 30 }));
+  }
+  if (path === '/api/growth/backlinks' && method === 'GET') {
+    return json(res, growth.backlinkSummary(url.searchParams.get('siteId')));
+  }
+  if (path === '/api/growth/backlinks' && method === 'POST') {
+    try { return json(res, growth.addBacklink(body.siteId, body)); }
+    catch (err) { return fail(res, 400, err.message); }
+  }
+  if (seg[0] === 'growth' && seg[1] === 'backlinks' && seg[2] && method === 'PATCH') {
+    try { return json(res, growth.updateBacklink(body.siteId || '', seg[2], body)); }
+    catch (err) { return fail(res, 400, err.message); }
+  }
+  if (path === '/api/growth/diagnostics/apply' && method === 'POST') {
+    try { return json(res, growth.applyDiagnostics(body.siteId, { windowDays: Number(body.windowDays) || 30 })); }
+    catch (err) { return fail(res, 400, err.message); }
   }
   if (path === '/api/content/overview' && method === 'GET') {
     const sites = all('SELECT id, domain, page_count FROM sites');

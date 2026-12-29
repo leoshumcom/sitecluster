@@ -96,6 +96,7 @@ const VIEWS = {
   products: { title: '产品与图片配方', sub: '通用公开页面采集 / CSV 导入 → 产品清洗与关键词部署 → 每站确定性图片变体', actions: `<button class="btn btn-primary" data-act="products-auto-map">自动映射到全部站点</button><button class="btn" data-act="refresh">刷新</button>` },
   design: { title: '设计指纹', sub: '每站独立骨架、类名前缀与 URL 形态，附带性能门禁与相似度审计', actions: `<button class="btn" data-act="refresh">刷新</button>` },
   gsc: { title: 'GSC 效果闭环', sub: '按关键词簇聚合曝光/点击/排名，自动产出优化动作', actions: `<button class="btn" data-act="refresh">刷新</button>` },
+  growth: { title: '增长闭环', sub: '10 站 GSC 接入与真实词库 · 索引覆盖率/抓取统计 · 排名追踪 · 外链建设 · 内容衰减复盘', actions: `<button class="btn" data-act="refresh">刷新</button>` },
   leads: { title: '统一线索收件箱', sub: '全站表单直连接收 · 去重与反垃圾 · 跟进状态 · CSV 导出 · 站点维度转化', actions: `<button class="btn" data-act="lead-simulate">模拟提交</button><button class="btn btn-primary" data-act="lead-export">导出 CSV</button>` },
   ai: { title: 'AI 模型路由', sub: '区分文本模型与图片模型：文本模型用于扩词/初稿/质检，图片模型用于产品图片处理；任意模型均可删除', actions: `<button class="btn btn-primary" data-act="new-ai">+ 新增模型</button>` },
   tasks: { title: '任务队列', sub: '持久化调度 · 按账户限流 · 失败自动重试', actions: `<button class="btn" data-act="refresh">刷新</button>` },
@@ -122,6 +123,7 @@ async function render() {
   if (state.view === 'products') await renderProducts();
   if (state.view === 'design') await renderDesign();
   if (state.view === 'gsc') await renderGsc();
+  if (state.view === 'growth') await renderGrowth();
   if (state.view === 'leads') await renderLeads();
   if (state.view === 'ai') await renderAi();
   if (state.view === 'tasks') await renderTasks();
@@ -592,6 +594,55 @@ async function renderDesign() {
       <div class="kpi"><div class="kpi-label">全站已发布页面</div><div class="kpi-value">${overview.totals.published}</div></div>
     </div>
     <div class="account-grid">${cards.join('') || '<div class="empty">还没有站点</div>'}</div>`;
+}
+
+async function renderGrowth() {
+  const [readiness, sites] = await Promise.all([api('/api/growth/readiness'), state.sites.length ? Promise.resolve(state.sites) : api('/api/sites').then((r) => r.items)]);
+  if (!state.growthSiteId || !sites.some((s) => s.id === state.growthSiteId)) state.growthSiteId = sites[0]?.id || '';
+  const siteId = state.growthSiteId;
+  const ov = siteId ? await api(`/api/growth/overview?siteId=${encodeURIComponent(siteId)}&windowDays=30`) : null;
+  const cov = ov?.gsc?.indexCoverage || {};
+  $('#content').innerHTML = `
+    <div class="card"><div class="card-head"><h2>10 站 GSC 接入与真实数据就绪度</h2>
+      <small>OAuth ${readiness.credentials.configured ? '已配置' : '未配置'} · 已接入 ${readiness.sites.filter((s) => s.connected).length}/${readiness.sites.length} 站 · 禁止默认假数据</small></div>
+      ${readiness.sites.length ? `<div class="table-wrap"><table><thead><tr><th>域名</th><th>GSC 资源</th><th>接入状态</th><th>最近同步</th><th>曝光</th><th>点击</th><th>操作</th></tr></thead><tbody>
+      ${readiness.sites.map((s) => `<tr><td class="mono">${esc(s.domain)}</td><td>${esc(s.gscSiteUrl || '—')}</td><td>${badge(s.connected ? '已接入' : '未接入', s.connected ? 'good' : 'bad')}</td><td>${esc(s.lastSyncAt || '—')}</td><td>${s.lastImpressions || '—'}</td><td>${s.lastClicks || '—'}</td><td><button class="btn btn-xs" data-act="growth-sync" data-site="${esc(s.id)}">同步 GSC</button> <button class="btn btn-xs" data-act="growth-goto-kw" data-site="${esc(s.id)}">导入真实词库</button></td></tr>`).join('')}
+      </tbody></table></div>` : '<div class="empty">暂无站点</div>'}
+    </div>
+    ${siteId ? `
+    <div class="card"><div class="card-head"><div class="toolbar-group"><span class="hint">当前分析站点</span>${sitePicker(siteId, 'growth-site')}
+      <button class="btn btn-sm btn-primary" data-act="growth-sync" data-site="${esc(siteId)}">同步查询/索引/抓取</button>
+      <button class="btn btn-sm" data-act="growth-apply" data-site="${esc(siteId)}">诊断生成优化任务</button></div></div>
+      <div class="kpis">
+        <div class="kpi"><div class="kpi-label">索引覆盖率</div><div class="kpi-value">${cov.coveragePct || 0}%</div><div class="kpi-sub">${cov.indexed || 0} / ${cov.submitted || 0} 已提交</div></div>
+        <div class="kpi"><div class="kpi-label">抓取错误</div><div class="kpi-value">${cov.crawlErrors || 0}</div></div>
+        <div class="kpi"><div class="kpi-label">已发布页面</div><div class="kpi-value">${cov.publishedPages || 0}</div></div>
+        <div class="kpi"><div class="kpi-label">有效外链</div><div class="kpi-value">${ov.backlinks.byStatus.live || 0}</div><div class="kpi-sub">手动 ${ov.backlinks.byKind.manual} · 交换 ${ov.backlinks.byKind.exchange}</div></div>
+        <div class="kpi ${ov.decay.total ? 'bad' : ''}"><div class="kpi-label">内容衰减页</div><div class="kpi-value">${ov.decay.total}</div></div>
+      </div>
+    </div>
+    <div class="card"><div class="card-head"><h2>排名追踪</h2><button class="btn btn-xs btn-primary" data-act="growth-add-kw" data-site="${esc(siteId)}">+ 追踪关键词</button></div>
+      ${ov.rank.items.length ? `<div class="table-wrap"><table><thead><tr><th>关键词</th><th>当前排名</th><th>目标排名</th><th>曝光</th><th>点击</th></tr></thead><tbody>
+      ${ov.rank.items.map((r) => `<tr><td>${esc(r.keyword)}</td><td>${r.current_position ?? '—'}</td><td>${r.target_position}</td><td>${r.impressions}</td><td>${r.clicks}</td></tr>`).join('')}
+      </tbody></table></div>` : '<div class="empty">尚未追踪关键词；请先在 GSC 同步后添加目标词</div>'}
+    </div>
+    <div class="card"><div class="card-head"><h2>外链建设（手动制作 / 友情链接交换）</h2><button class="btn btn-xs btn-primary" data-act="growth-add-link" data-site="${esc(siteId)}">+ 登记外链</button><small>AI 自动化外链工具仅预留接口，未接入前禁止标记 ai_auto</small></div>
+      ${ov.backlinks.items.length ? `<div class="table-wrap"><table><thead><tr><th>来源页</th><th>目标页</th><th>锚文本</th><th>类型</th><th>状态</th><th>操作</th></tr></thead><tbody>
+      ${ov.backlinks.items.map((b) => `<tr><td class="mono">${esc(b.source_url)}</td><td class="mono">${esc(b.target_path)}</td><td>${esc(b.anchor || '—')}</td><td>${badge(b.kind, 'plain')}</td><td>${statusLabel(b.status)}</td><td><select class="select input-sm" data-act="growth-link-status" data-site="${esc(siteId)}" data-id="${esc(b.id)}">${['planned','requested','live','lost','rejected'].map((x) => `<option value="${x}" ${b.status === x ? 'selected' : ''}>${x}</option>`).join('')}</select></td></tr>`).join('')}
+      </tbody></table></div>` : '<div class="empty">暂无外链记录；手动制作或交换友情链接后在此登记</div>'}
+    </div>
+    <div class="card"><div class="card-head"><h2>内容衰减复盘（近 30 天环比）</h2></div>
+      ${ov.decay.items.length ? `<div class="table-wrap"><table><thead><tr><th>页面</th><th>上期曝光</th><th>本期曝光</th><th>降幅</th><th>建议动作</th></tr></thead><tbody>
+      ${ov.decay.items.slice(0, 40).map((d) => `<tr><td class="mono">${esc(d.page_path)}</td><td>${d.prevImpressions}</td><td>${d.impressions}</td><td>-${Math.round(d.drop * 100)}%</td><td>${badge(d.advice, 'plain')}</td></tr>`).join('')}
+      </tbody></table></div>` : '<div class="empty">GSC 数据足够后自动输出衰减页面</div>'}
+    </div>` : ''}`;
+  const sel = $('#growthSiteSelect');
+  if (sel) sel.addEventListener('change', (e) => { state.growthSiteId = e.target.value; renderGrowth(); });
+  document.querySelectorAll('[data-act="growth-link-status"]').forEach((el) => el.addEventListener('change', async (e) => {
+    await api(`/api/growth/backlinks/${encodeURIComponent(el.dataset.id)}`, { method: 'PATCH', body: { siteId: el.dataset.site, status: e.target.value } });
+    toast('外链状态已更新', 'ok');
+    return renderGrowth();
+  }));
 }
 
 async function renderGsc() {
@@ -1079,6 +1130,29 @@ function siteForm(site = null, presetTemplate = '') {
     <button class="btn btn-primary" data-act="save-site" data-id="${s.id || ''}">保存</button>`);
 }
 
+function growthKeywordForm(siteId) {
+  modal('添加排名追踪关键词', `
+    <form id="growthKwForm" class="form-grid">
+      <input type="hidden" name="siteId" value="${esc(siteId)}">
+      <div class="field"><label>目标关键词 *</label><input class="input" name="keyword" required placeholder="precision cnc machining supplier"></div>
+      <div class="field"><label>目标排名</label><input class="input" type="number" name="targetPosition" value="20" min="1" max="100"></div>
+    </form>`, `<button class="btn btn-primary" data-act="save-growth-kw">添加追踪</button>`);
+}
+
+function growthBacklinkForm(siteId) {
+  modal('登记外链（手动制作 / 友情链接交换）', `
+    <form id="growthLinkForm" class="form-grid">
+      <input type="hidden" name="siteId" value="${esc(siteId)}">
+      <div class="field"><label>来源页面 URL *</label><input class="input" name="sourceUrl" required placeholder="https://partner.example.com/resources"></div>
+      <div class="field"><label>目标路径</label><input class="input" name="targetPath" value="/" placeholder="/guides/..."></div>
+      <div class="field"><label>锚文本</label><input class="input" name="anchor" placeholder="描述性锚文本"></div>
+      <div class="field"><label>类型</label><select class="select" name="kind"><option value="manual">手动制作</option><option value="exchange">友情链接交换</option></select></div>
+      <div class="field"><label>状态</label><select class="select" name="status"><option value="planned">计划中</option><option value="requested">已联系</option><option value="live">已上线</option></select></div>
+      <div class="field"><label>合作方联系</label><input class="input" name="partnerContact" placeholder="邮箱 / 联系人"></div>
+      <div class="field"><label>备注</label><input class="input" name="note"></div>
+    </form>`, `<button class="btn btn-primary" data-act="save-growth-link">保存外链</button>`);
+}
+
 function keywordImportForm(siteId) {
   modal('导入真实关键词指标（CSV / JSON）', `
     <form id="kwImportForm" data-site-id="${esc(siteId)}">
@@ -1410,6 +1484,33 @@ async function runAction(btn) {
       const r = await api(`/api/sites/${id}/keywords/expand`, { method: 'POST', body: { seed: state.sites.find((s) => s.id === id)?.name || '', targetCount: 60 } });
       toast(r.deduped ? '扩词任务已在队列中' : '扩词任务已入队，完成后可在页面查看关键词簇', 'ok');
       return render();
+    }
+    if (act === 'growth-goto-kw') { state.contentSiteId = id; state.view = 'content'; return render(); }
+    if (act === 'growth-sync') {
+      try {
+        const r = await api('/api/growth/gsc/sync', { method: 'POST', body: { siteId: id, days: 7 } });
+        toast(`GSC 同步完成：查询 ${r.queryRows} 行，页面 ${r.pageRows} 行，索引覆盖 ${r.coverage.coveragePct}%`, 'ok');
+      } catch (e) { toast(e.error || 'GSC 同步失败', 'err'); }
+      return renderGrowth();
+    }
+    if (act === 'growth-apply') {
+      const r = await api('/api/growth/diagnostics/apply', { method: 'POST', body: { siteId: id, windowDays: 30 } });
+      toast(`已回流 ${r.created.length} 个优化任务`, 'ok');
+      return renderGrowth();
+    }
+    if (act === 'growth-add-kw') return growthKeywordForm(id);
+    if (act === 'save-growth-kw') {
+      const f = Object.fromEntries(new FormData($('#growthKwForm')));
+      await api('/api/growth/rank/track', { method: 'POST', body: { siteId: f.siteId, keyword: f.keyword, targetPosition: Number(f.targetPosition) || 20 } });
+      closeModal(); toast('关键词已进入排名追踪', 'ok'); return renderGrowth();
+    }
+    if (act === 'growth-add-link') return growthBacklinkForm(id);
+    if (act === 'save-growth-link') {
+      const f = Object.fromEntries(new FormData($('#growthLinkForm')));
+      try {
+        await api('/api/growth/backlinks', { method: 'POST', body: { ...f, siteId: f.siteId } });
+        closeModal(); toast('外链已登记', 'ok'); return renderGrowth();
+      } catch (e) { toast(e.error || '登记失败', 'err'); }
     }
     if (act === 'kw-import') return keywordImportForm(id);
     if (act === 'save-kw-import') {

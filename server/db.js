@@ -392,6 +392,64 @@ CREATE TABLE IF NOT EXISTS evidence_items (
   UNIQUE(site_id, slug)
 );
 CREATE INDEX IF NOT EXISTS idx_evidence_site ON evidence_items(site_id, status, kind);
+
+-- Batch 8: 增长闭环（真实 GSC 查询/索引/抓取、外链建设、排名追踪、内容衰减复盘）
+CREATE TABLE IF NOT EXISTS gsc_query_metrics (
+  id TEXT PRIMARY KEY,
+  site_id TEXT NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
+  date TEXT NOT NULL,
+  query TEXT NOT NULL,
+  page_path TEXT NOT NULL DEFAULT '',
+  impressions INTEGER NOT NULL DEFAULT 0,
+  clicks INTEGER NOT NULL DEFAULT 0,
+  ctr REAL NOT NULL DEFAULT 0,
+  position REAL NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  UNIQUE(site_id, date, query, page_path)
+);
+CREATE INDEX IF NOT EXISTS idx_gsc_query_site_date ON gsc_query_metrics(site_id, date DESC);
+
+CREATE TABLE IF NOT EXISTS gsc_index_stats (
+  id TEXT PRIMARY KEY,
+  site_id TEXT NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
+  date TEXT NOT NULL,
+  submitted INTEGER NOT NULL DEFAULT 0,
+  indexed INTEGER NOT NULL DEFAULT 0,
+  crawl_errors INTEGER NOT NULL DEFAULT 0,
+  coverage_pct REAL NOT NULL DEFAULT 0,
+  detail_json TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL,
+  UNIQUE(site_id, date)
+);
+
+CREATE TABLE IF NOT EXISTS backlinks (
+  id TEXT PRIMARY KEY,
+  site_id TEXT NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
+  source_url TEXT NOT NULL,
+  target_path TEXT NOT NULL DEFAULT '/',
+  anchor TEXT NOT NULL DEFAULT '',
+  kind TEXT NOT NULL DEFAULT 'manual' CHECK(kind IN ('manual','exchange','ai_auto')),
+  status TEXT NOT NULL DEFAULT 'planned' CHECK(status IN ('planned','requested','live','lost','rejected')),
+  note TEXT DEFAULT '',
+  partner_contact TEXT DEFAULT '',
+  external_tool TEXT DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(site_id, source_url, target_path)
+);
+CREATE INDEX IF NOT EXISTS idx_backlinks_site ON backlinks(site_id, status);
+
+CREATE TABLE IF NOT EXISTS rank_tracking (
+  id TEXT PRIMARY KEY,
+  site_id TEXT NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
+  keyword TEXT NOT NULL,
+  target_position REAL NOT NULL DEFAULT 20,
+  current_position REAL,
+  impressions INTEGER NOT NULL DEFAULT 0,
+  clicks INTEGER NOT NULL DEFAULT 0,
+  checked_at TEXT NOT NULL,
+  UNIQUE(site_id, keyword)
+);
 `);
 
 // 去重索引只约束「活跃任务」，允许同一站点历史完成后再次部署

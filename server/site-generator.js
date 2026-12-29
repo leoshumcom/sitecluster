@@ -308,7 +308,7 @@ function renderDetailPage(profile, cfg, ctx) {
     (product.applications || []).length ? `<h2>${esc(dict.applications)}</h2><ul>${product.applications.slice(0, 8).map((a) => `<li>${esc(a)}</li>`).join('')}</ul>` : ''
   ].join('') : '';
   const faqHtml = faqs.length ? `<section class="${k}-faq"><h2>${esc(dict.faq)}</h2>${faqs.map((f) => `<details><summary>${esc(f.q)}</summary><p>${esc(f.a)}</p></details>`).join('')}</section>` : '';
-  const linkHtml = links.length ? `<section class="${k}-sec"><h2>${esc(dict.related)}</h2><div class="${k}-grid">${links.slice(0, 6).map((l) => `<div class="${k}-item"><a href="${esc(pagePathHref(l.path))}" style="font-weight:650;color:var(--${k}-pri)">${esc(l.title || l.path)}</a></div>`).join('')}</div></section>` : '';
+  const linkHtml = links.length ? `<section class="${k}-sec"><h2>${esc(dict.related)}</h2><div class="${k}-grid">${links.slice(0, 8).map((l) => `<div class="${k}-item"><a href="${esc(pagePathHref(l.path))}" style="font-weight:650;color:var(--${k}-pri)">${esc(l.anchor || l.title || l.path)}</a></div>`).join('')}</div></section>` : '';
   const part = Number(content.part) || 1;
   const partCount = Number(content.partCount) || 1;
   const basePath = String(content.partBasePath || ctx.pagePath || '/');

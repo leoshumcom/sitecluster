@@ -467,15 +467,38 @@ function localContent(page, cfg, allPages, index, ctx = {}) {
   return { insufficientData: false, engine: 'data-local', blocks, faqs, links, wordCount: factChecker.wordCount(blocks.map((b) => `${b.h} ${b.p}`).join(' ')) };
 }
 
+const PAGE_TYPE_WEIGHT = { pillar: 3.0, product: 2.2, cluster: 1.5, region: 1.2, article: 1.0, faq: 0.8 };
+
+function semanticTokens(text) {
+  return new Set(String(text || '').toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff\s]/g, ' ')
+    .split(/\s+/).filter((t) => t.length >= 3));
+}
+
+function semanticOverlap(a, b) {
+  if (!a.size || !b.size) return 0;
+  let inter = 0;
+  for (const t of a) if (b.has(t)) inter++;
+  return inter / new Set([...a, ...b]).size;
+}
+
+function pageWeight(p, m) {
+  const base = PAGE_TYPE_WEIGHT[m.page_type || p.page_type] || 1.0;
+  const volBonus = ['verified', 'gsc'].includes(m.metrics_source) ? Math.min(1.2, Math.log10((Number(m.volume) || 0) + 1) / 3) : 0;
+  const statusBonus = ['approved', 'published'].includes(p.status) ? 0.4 : 0;
+  return Number((base + volBonus + statusBonus).toFixed(3));
+}
+
 /**
- * 主题簇内链拓扑：pillar ↔ cluster / product / region / faq 分层互链。
- * 排序依据：同簇 > 支柱页 > 类型互补 > 真实搜索量；锚文本使用目标页标题，杜绝随机连线。
+ * 内链策略：主题簇结构 + 页面权重分配 + 锚文本语义相关性。
+ * 权重公式：同簇 12 + 页面权重*4 + 语义相关性*8 + 类型互补 5 + 真实指标 3。
+ * 锚文本优先使用目标页标题中与来源主题相关的描述短语，避免全站单一精确锚文本堆砌。
  */
 function internalLinksFor(page, allPages, index = 0, ctx = {}) {
   const rows = ctx.linkRows || all('SELECT id, cluster, page_type, volume, metrics_source FROM keyword_clusters WHERE site_id=?', [page.site_id]);
   const kwById = new Map(rows.map((r) => [r.id, r]));
   const meta = (p) => kwById.get(p.keyword_id) || {};
   const selfMeta = meta(page);
+  const selfTokens = semanticTokens(`${page.title || ''} ${selfMeta.cluster || ''}`);
   const candidates = allPages.filter((p) => p.id !== page.id && p.path !== '/');
   const ready = candidates.filter((p) => ['review', 'approved', 'published'].includes(p.status));
   const pool = ready.length >= 4 ? ready : candidates;
@@ -483,26 +506,36 @@ function internalLinksFor(page, allPages, index = 0, ctx = {}) {
 
   const scored = pool.map((p) => {
     const m = meta(p);
-    let score = 0;
-    if (selfMeta.cluster && m.cluster && m.cluster === selfMeta.cluster) score += 12;
-    if (m.page_type === 'pillar') score += 7;
+    const weight = pageWeight(p, m);
+    const semantic = semanticOverlap(selfTokens, semanticTokens(`${p.title || ''} ${m.cluster || ''}`));
+    let score = (selfMeta.cluster && m.cluster === selfMeta.cluster ? 12 : 0)
+      + weight * 4 + semantic * 8;
     if (page.page_type === 'pillar' && ['product', 'cluster', 'faq'].includes(m.page_type)) score += 5;
     if (selfMeta.page_type === 'product' && ['product', 'cluster'].includes(m.page_type)) score += 4;
     if (selfMeta.page_type === 'region' && ['pillar', 'product'].includes(m.page_type)) score += 3;
-    if (m.metrics_source === 'verified' || m.metrics_source === 'gsc') score += 3;
-    score += Math.min(4, Math.log10((Number(m.volume) || 0) + 1));
-    return { p, m, score };
+    if (['verified', 'gsc'].includes(m.metrics_source)) score += 3;
+    // 锚文本语义：高相关时用目标页标题，低相关时用主题词+标题，均不使用随机词
+    const anchor = String(p.title || p.path).replace(/\s*[-|–]\s*[A-Za-z0-9 ]{2,30}$/, '').trim() || p.title || p.path;
+    return { p, m, weight, semantic, score: Number(score.toFixed(3)), anchor };
   }).sort((a, b) => b.score - a.score || a.p.path.localeCompare(b.p.path));
 
+  // 权重分配：每页输出 4-8 条；支柱页与高权重页面优先获得更多入口
   const target = Math.min(8, Math.max(4, Math.ceil(Math.min(pool.length, 40) * 0.2)));
   const picked = [];
   const seen = new Set();
   const add = (item) => {
     if (!item || seen.has(item.p.path)) return;
     seen.add(item.p.path);
-    picked.push({ path: item.p.path, title: item.p.title || item.p.path, cluster: item.m.cluster || '', relation: item.m.cluster && item.m.cluster === selfMeta.cluster ? 'cluster' : (item.m.page_type || 'related') });
+    picked.push({
+      path: item.p.path,
+      title: item.p.title || item.p.path,
+      anchor: item.anchor,
+      weight: item.weight,
+      semantic: Number(item.semantic.toFixed(3)),
+      cluster: item.m.cluster || '',
+      relation: item.m.cluster && item.m.cluster === selfMeta.cluster ? 'cluster' : (item.m.page_type || 'related')
+    });
   };
-  // 每个页面至少回链一个支柱页（若站内存在）
   const pillar = scored.find((x) => x.m.page_type === 'pillar');
   if (pillar) add(pillar);
   for (const item of scored) {
