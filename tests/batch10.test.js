@@ -2,6 +2,7 @@
 
 process.env.CLUSTER_DB_PATH = require('node:path').join(__dirname, '..', 'data', 'test-batch10.db');
 const path = require('node:path');
+const net = require('node:net');
 const { spawn } = require('node:child_process');
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -10,8 +11,20 @@ const { BUILTIN_TEMPLATES } = require('../server/templates-data');
 const { SKELETONS, ephemeralProfile } = require('../server/design');
 const { generateSiteFiles } = require('../server/site-generator');
 
-const PORT = 8789;
-const BASE = `http://127.0.0.1:${PORT}`;
+// 动态分配空闲端口，避免固定 8789 与并发测试/残留进程冲突
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.on('error', reject);
+    srv.listen(0, '127.0.0.1', () => {
+      const { port } = srv.address();
+      srv.close(() => resolve(port));
+    });
+  });
+}
+let PORT = 0;
+const BASE = () => `http://127.0.0.1:${PORT}`;
 const ADMIN_PASSWORD = 'batch10-test-pass';
 
 function renderTemplate(tpl, skeleton) {
@@ -25,7 +38,8 @@ function renderTemplate(tpl, skeleton) {
   return { html: result.files.find((f) => f.path === 'index.html').content, audit: result.audit };
 }
 
-function startServer() {
+async function startServer() {
+  PORT = await freePort();
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, ['--no-warnings=ExperimentalWarning', 'server/index.js'], {
       cwd: path.join(__dirname, '..'),
@@ -96,23 +110,28 @@ test('B10-3 10 套模板配置均含完整营销字段', () => {
 test('B10-4 模板列表与预览接口返回 10 套模板', async () => {
   const child = await startServer();
   try {
-    const res = await fetch(BASE + '/api/auth/login', {
+    const res = await fetch(BASE() + '/api/auth/login', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ password: ADMIN_PASSWORD })
     });
     assert.equal(res.status, 200);
     const auth = res.headers.get('set-cookie').split(';')[0];
-    const list = await fetch(BASE + '/api/templates', { headers: { Cookie: auth } });
+    const list = await fetch(BASE() + '/api/templates', { headers: { Cookie: auth } });
     const j = await list.json();
     assert.equal(j.items.length, 10);
     assert.ok(j.items.some((t) => t.id === 'safety-footwear'));
 
-    const preview = await fetch(BASE + '/api/templates/safety-footwear/preview', { headers: { Cookie: auth } });
+    const preview = await fetch(BASE() + '/api/templates/safety-footwear/preview', { headers: { Cookie: auth } });
     assert.equal(preview.status, 200);
     const body = await preview.text();
     assert.match(body, /EN ISO 20345:2022/);
     assert.ok(Buffer.byteLength(body) <= 13312);
   } finally {
-    child.kill();
+    await new Promise((resolve) => {
+      if (child.exitCode !== null) return resolve();
+      child.once('exit', resolve);
+      child.kill();
+      setTimeout(resolve, 3000).unref();
+    });
   }
 });

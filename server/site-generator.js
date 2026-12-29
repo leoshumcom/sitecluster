@@ -296,8 +296,15 @@ function renderDetailPage(profile, cfg, ctx) {
   ].join('') : '';
   const faqHtml = faqs.length ? `<section class="${k}-faq"><h2>${esc(dict.faq)}</h2>${faqs.map((f) => `<details><summary>${esc(f.q)}</summary><p>${esc(f.a)}</p></details>`).join('')}</section>` : '';
   const linkHtml = links.length ? `<section class="${k}-sec"><h2>${esc(dict.related)}</h2><div class="${k}-grid">${links.slice(0, 6).map((l) => `<div class="${k}-item"><a href="${esc(pagePathHref(l.path))}" style="font-weight:650;color:var(--${k}-pri)">${esc(l.title || l.path)}</a></div>`).join('')}</div></section>` : '';
+  const part = Number(content.part) || 1;
+  const partCount = Number(content.partCount) || 1;
+  const basePath = String(content.partBasePath || ctx.pagePath || '/');
+  const pageAt = (n) => n === 1 ? basePath : basePath.replace(/(\.html?)$/i, `-${n}$1`) || `${basePath}-${n}`;
+  const pager = partCount > 1
+    ? `<nav class="${k}-crumbs"><div class="${k}-wrap">${part}/${partCount} ${part > 1 ? `<a href="${esc(pagePathHref(pageAt(part - 1)))}">&larr; Prev</a>` : ''} ${part < partCount ? `<a href="${esc(pagePathHref(pageAt(part + 1)))}">Next &rarr;</a>` : ''}</div></nav>`
+    : '';
   const body = `<article class="${k}-wrap ${k}-article"><div class="${k}-eyebrow">${esc(page.page_type || 'article')}</div><h1>${esc(page.title || cfg.brand)}</h1><p class="${k}-muted" style="margin-bottom:24px">${esc(page.meta_description || '')}</p>${productHtml}${paragraphs}${faqHtml}</article>${linkHtml}<section class="${k}-sec" id="contact"><div class="${k}-wrap"><h2>${esc(dict.inquiryTitle)}</h2>${renderForm(cfg, dict, profile, ctx.pagePath, ctx.leadEndpoint)}</div></section>`;
-  return `${renderNav(profile, cfg, dict, k)}${crumbs}<main>${body}</main>${renderFooter(cfg, dict, profile, Boolean(ctx.evidencePaths?.length))}`;
+  return `${renderNav(profile, cfg, dict, k)}${crumbs}${pager}<main>${body}</main>${renderFooter(cfg, dict, profile, Boolean(ctx.evidencePaths?.length))}`;
 }
 
 function schemaForPage(profile, cfg, page, canonical, ctxProduct = null, ctxEvidence = null) {
@@ -376,6 +383,56 @@ function renderPageHtml(profile, cfg, ctx) {
   ));
   const head = `<!DOCTYPE html><html lang="${cfg.lang}" dir="${cfg.dir || 'ltr'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><meta name="description" content="${esc(desc)}"><meta property="og:locale" content="${esc(cfg.ogLocale || 'en_US')}"><link rel="canonical" href="${esc(canonical)}"><style>${css}</style><script type="application/ld+json">${schema}</script></head>`;
   return `${head}<body>${body}</body></html>`;
+}
+
+// 长内容在不突破 DETAIL_HTML_BUDGET 红线的前提下自动拆分多页，并保留分页导航与 canonical
+function splitPageParts(page, profile, cfg, baseCtx) {
+  const content = parseContent(page.content_json);
+  const blocks = Array.isArray(content.blocks) ? content.blocks : [];
+  if (!blocks.length) return [page];
+  const renderWith = (partBlocks, meta) => {
+    const virtual = {
+      ...page,
+      content_json: JSON.stringify({ ...content, ...meta, blocks: partBlocks, faqs: [], links: [] })
+    };
+    return renderPageHtml(profile, cfg, { ...baseCtx, page: virtual, pagePath: meta.partBasePath || page.path });
+  };
+  const fits = (partBlocks) => Buffer.byteLength(renderWith(partBlocks, {})) <= DETAIL_HTML_BUDGET;
+  if (fits(blocks)) return [page];
+
+  const chunks = [];
+  let cur = [];
+  for (const b of blocks) {
+    if (fits([...cur, b])) { cur.push(b); continue; }
+    if (cur.length) { chunks.push(cur); cur = []; }
+    let trimmed = typeof b === 'string' ? b : { ...b, p: String(b.p || '') };
+    while (String(typeof trimmed === 'string' ? trimmed : trimmed.p).length > 80
+      && !fits([trimmed])) {
+      trimmed = typeof trimmed === 'string'
+        ? trimmed.slice(0, Math.floor(trimmed.length * 0.8))
+        : { ...trimmed, p: trimmed.p.slice(0, Math.floor(trimmed.p.length * 0.8)) };
+    }
+    cur.push(trimmed);
+  }
+  if (cur.length) chunks.push(cur);
+  const partBasePath = pagePathHref(page.path);
+  return chunks.map((chunk, i) => ({
+    ...page,
+    path: i === 0 ? page.path : pageAtPath(partBasePath, i + 1),
+    content_json: JSON.stringify({
+      ...content,
+      blocks: chunk,
+      faqs: i === chunks.length - 1 ? content.faqs : [],
+      links: i === chunks.length - 1 ? content.links : [],
+      part: i + 1,
+      partCount: chunks.length,
+      partBasePath
+    })
+  }));
+}
+
+function pageAtPath(basePath, n) {
+  return basePath.replace(/(\.html?)$/i, `-${n}$1`) || `${basePath}-${n}`;
 }
 
 function sitemapsFromPaths(domain, paths) {
@@ -461,14 +518,18 @@ function generateSiteFiles(templateConfig, siteConfig, site, options = {}) {
   files.push({ path: 'index.html', content: homeHtml, contentType: guessContentType('index.html') });
   metrics.push({ path: '/', bytes: Buffer.byteLength(homeHtml), cssBytes: Buffer.byteLength(renderProfileCss(profile)), jsBytes: 0 });
 
+  const contentPaths = [];
   for (const p of pages) {
-    const pagePath = pagePathHref(p.path);
-    if (pagePath === '/') continue;
-    const html = renderPageHtml(profile, cfg, { ...homeCtx, page: p, pagePath });
-    const filePath = pagePath.replace(/^\//, '').replace(/\/$/, '') || 'index.html';
-    const finalPath = /\.(html?|xml|txt)$/i.test(filePath) ? filePath : `${filePath}/index.html`;
-    files.push({ path: finalPath, content: html, contentType: guessContentType(finalPath) });
-    metrics.push({ path: pagePath, bytes: Buffer.byteLength(html), cssBytes: Buffer.byteLength(renderProfileCss(profile)), jsBytes: 0 });
+    if (pagePathHref(p.path) === '/') continue;
+    for (const part of splitPageParts(p, profile, cfg, homeCtx)) {
+      const pagePath = pagePathHref(part.path);
+      const html = renderPageHtml(profile, cfg, { ...homeCtx, page: part, pagePath });
+      const filePath = pagePath.replace(/^\//, '').replace(/\/$/, '') || 'index.html';
+      const finalPath = /\.(html?|xml|txt)$/i.test(filePath) ? filePath : `${filePath}/index.html`;
+      files.push({ path: finalPath, content: html, contentType: guessContentType(finalPath) });
+      metrics.push({ path: pagePath, bytes: Buffer.byteLength(html), cssBytes: Buffer.byteLength(renderProfileCss(profile)), jsBytes: 0 });
+      contentPaths.push(pagePath);
+    }
   }
 
   for (const [evPath, route] of evidenceRoutes) {
