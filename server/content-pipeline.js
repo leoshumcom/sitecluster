@@ -467,15 +467,49 @@ function localContent(page, cfg, allPages, index, ctx = {}) {
   return { insufficientData: false, engine: 'data-local', blocks, faqs, links, wordCount: factChecker.wordCount(blocks.map((b) => `${b.h} ${b.p}`).join(' ')) };
 }
 
-function internalLinksFor(page, allPages, index) {
-  const related = allPages.filter((p) => p.id !== page.id && p.path !== '/').slice(0, 6);
-  const links = [];
-  for (let i = 0; i < Math.min(4 + (index % 2), related.length); i++) {
-    const idx = (hashInt(`${page.id}:link:${i}`) % related.length);
-    const r = related[idx];
-    if (r && !links.some((x) => x.path === r.path)) links.push({ path: r.path, title: r.title });
+/**
+ * 主题簇内链拓扑：pillar ↔ cluster / product / region / faq 分层互链。
+ * 排序依据：同簇 > 支柱页 > 类型互补 > 真实搜索量；锚文本使用目标页标题，杜绝随机连线。
+ */
+function internalLinksFor(page, allPages, index = 0, ctx = {}) {
+  const rows = ctx.linkRows || all('SELECT id, cluster, page_type, volume, metrics_source FROM keyword_clusters WHERE site_id=?', [page.site_id]);
+  const kwById = new Map(rows.map((r) => [r.id, r]));
+  const meta = (p) => kwById.get(p.keyword_id) || {};
+  const selfMeta = meta(page);
+  const candidates = allPages.filter((p) => p.id !== page.id && p.path !== '/');
+  const ready = candidates.filter((p) => ['review', 'approved', 'published'].includes(p.status));
+  const pool = ready.length >= 4 ? ready : candidates;
+  if (!pool.length) return [];
+
+  const scored = pool.map((p) => {
+    const m = meta(p);
+    let score = 0;
+    if (selfMeta.cluster && m.cluster && m.cluster === selfMeta.cluster) score += 12;
+    if (m.page_type === 'pillar') score += 7;
+    if (page.page_type === 'pillar' && ['product', 'cluster', 'faq'].includes(m.page_type)) score += 5;
+    if (selfMeta.page_type === 'product' && ['product', 'cluster'].includes(m.page_type)) score += 4;
+    if (selfMeta.page_type === 'region' && ['pillar', 'product'].includes(m.page_type)) score += 3;
+    if (m.metrics_source === 'verified' || m.metrics_source === 'gsc') score += 3;
+    score += Math.min(4, Math.log10((Number(m.volume) || 0) + 1));
+    return { p, m, score };
+  }).sort((a, b) => b.score - a.score || a.p.path.localeCompare(b.p.path));
+
+  const target = Math.min(8, Math.max(4, Math.ceil(Math.min(pool.length, 40) * 0.2)));
+  const picked = [];
+  const seen = new Set();
+  const add = (item) => {
+    if (!item || seen.has(item.p.path)) return;
+    seen.add(item.p.path);
+    picked.push({ path: item.p.path, title: item.p.title || item.p.path, cluster: item.m.cluster || '', relation: item.m.cluster && item.m.cluster === selfMeta.cluster ? 'cluster' : (item.m.page_type || 'related') });
+  };
+  // 每个页面至少回链一个支柱页（若站内存在）
+  const pillar = scored.find((x) => x.m.page_type === 'pillar');
+  if (pillar) add(pillar);
+  for (const item of scored) {
+    if (picked.length >= target) break;
+    add(item);
   }
-  return links;
+  return picked;
 }
 
 const BOILERPLATE_RE = /when sourcing|before issuing a purchase order|documented incoming inspection|we verify material certificates|reference parameters:|batch code|可核验事实：|确保到岸总成本可控/gi;
@@ -563,6 +597,7 @@ async function draftPage(pageId, { useAi = true } = {}) {
   let content = null;
   let engine = 'data-local';
   const factsCtx = collectSiteFacts(site.id);
+  const linkRows = all('SELECT id, cluster, page_type, volume, metrics_source FROM keyword_clusters WHERE site_id=?', [site.id]);
   const verifiedValues = [...new Set(factsCtx.facts.map((f) => f.value))].slice(0, 20);
 
   if (!localSupported && !(useAi && ai.hasConfiguredProvider())) {
@@ -586,7 +621,7 @@ Site-verified facts (use only these; NEVER invent other standards, certificate n
         content = {
           blocks: resp.blocks,
           faqs: Array.isArray(resp.faqs) ? resp.faqs : [],
-          links: internalLinksFor(page, allPages, index),
+          links: internalLinksFor(page, allPages, index, { linkRows }),
           wordCount: resp.blocks.reduce((n, b) => n + String(b.p || '').split(/\s+/).length, 0)
         };
         engine = 'ai';
@@ -595,7 +630,7 @@ Site-verified facts (use only these; NEVER invent other standards, certificate n
       log({ level: 'warn', scope: 'content', targetId: page.site_id, action: 'draft.ai.fail', message: `AI 初稿失败，回退本地引擎: ${err.message}` });
     }
   }
-  if (!content) content = localContent(page, cfg, allPages, index, { facts: factsCtx });
+  if (!content) content = localContent(page, cfg, allPages, index, { facts: factsCtx, linkRows });
   if (content.insufficientData) {
     run("UPDATE pages SET status='failed', quality_score=0, updated_at=? WHERE id=?", [now(), page.id]);
     log({ level: 'warn', scope: 'content', targetId: site.id, action: 'page.draft.no_verified_data',
@@ -698,5 +733,5 @@ function contentStats(siteId) {
 module.exports = {
   expandKeywords, importKeywords, parseKeywordRows, keywordStats,
   buildSitemap, draftPage, draftBatch, reviewPages, contentStats, qualityMetrics,
-  syncPageCount, localKeywords, localOutline, pathForKeyword
+  syncPageCount, localKeywords, localOutline, pathForKeyword, internalLinksFor, collectSiteFacts
 };

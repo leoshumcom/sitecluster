@@ -137,3 +137,24 @@ test('G3-2 有来源、高唯一率的正文通过质量门禁', () => {
   assert.ok(m.score >= 70);
   assert.equal(m.uniqueness >= 0.7, true);
 });
+
+test('G4-1 内链按主题簇与支柱页拓扑生成，且结果确定', async () => {
+  const siteId = seedSite('g41');
+  await pipeline.importKeywords(siteId, [
+    { keyword: 'industrial valve pillar', volume: 6000, page_type: 'pillar', cluster: 'valves' },
+    { keyword: 'high pressure ball valve', volume: 2400, page_type: 'cluster', cluster: 'valves' },
+    { keyword: 'valve OEM supplier', volume: 1800, page_type: 'product', cluster: 'valves' },
+    { keyword: 'gate valve maintenance guide', volume: 1300, page_type: 'article', cluster: 'valves' },
+    { keyword: 'unrelated packaging boxes', volume: 900, page_type: 'product', cluster: 'packaging' }
+  ]);
+  await pipeline.buildSitemap(siteId, { maxPages: 10 });
+  const allPages = all('SELECT * FROM pages WHERE site_id=?', [siteId]);
+  const target = allPages.find((p) => p.title === 'high pressure ball valve');
+  const links1 = pipeline.internalLinksFor(target, allPages);
+  const links2 = pipeline.internalLinksFor(target, allPages);
+  assert.deepEqual(links1, links2, '内链拓扑必须确定');
+  assert.ok(links1.length >= 3);
+  assert.equal(links1[0].title, 'industrial valve pillar', '支柱页优先');
+  assert.ok(links1.slice(0, 3).every((l) => l.cluster === 'valves'), '同簇页面优先于无关主题');
+  assert.equal(links1[links1.length - 1].title, 'unrelated packaging boxes', '无关主题排在最后');
+});
