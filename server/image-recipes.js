@@ -21,7 +21,7 @@ const RECIPE_POOL = [
   { name: '纯白特写', bg: '#ffffff', ratio: '1:1', fit: 'contain', offset_x: 0.14, offset_y: 0.08, zoom: 1.16, tone: 'none', quality: 70, max_width: 720, scene: 'grid', camera: 'closeup', angle_deg: 1.5, overlay_opacity: 0.22, shadow: 1 },
   { name: '仓储货架', bg: '#f8fafc', ratio: '4:3', fit: 'contain', offset_x: -0.16, offset_y: -0.04, zoom: 0.88, tone: 'cool', quality: 78, max_width: 800, scene: 'warehouse', camera: 'wide', angle_deg: -1.5, overlay_opacity: 0.22, shadow: 1 },
   { name: '技术网格', bg: '#faf8f4', ratio: '1:1', fit: 'contain', offset_x: 0.14, offset_y: -0.06, zoom: 1.28, tone: 'warm', quality: 73, max_width: 760, scene: 'grid', camera: 'offset_right', angle_deg: -2.5, overlay_opacity: 0.26, shadow: 0 },
-  { name: '石墨浅底', bg: '#eceff1', ratio: '3:4', fit: 'contain', offset_x: -0.10, offset_y: 0.08, zoom: 1.10, tone: 'none', quality: 71, max_width: 720, scene: 'workshop', camera: 'low', angle_deg: 3, overlay_opacity: 0.30, shadow: 1 },
+  { name: '石墨浅底', bg: '#eceff1', ratio: '1:1', fit: 'contain', offset_x: -0.18, offset_y: 0.14, zoom: 1.34, tone: 'none', quality: 71, max_width: 720, scene: 'workshop', camera: 'low', angle_deg: -3, overlay_opacity: 0.32, shadow: 1 },
   { name: '宽幅展台', bg: '#f4f6f8', ratio: '16:10', fit: 'contain', offset_x: 0.10, offset_y: 0.02, zoom: 0.92, tone: 'cool', quality: 76, max_width: 900, scene: 'surface', camera: 'offset_right', angle_deg: -1, overlay_opacity: 0.24, shadow: 1 },
   { name: '紧凑蓝格', bg: '#ffffff', ratio: '4:3', fit: 'contain', offset_x: -0.06, offset_y: 0.05, zoom: 1.12, tone: 'none', quality: 69, max_width: 760, scene: 'blueprint', camera: 'closeup', angle_deg: 2.5, overlay_opacity: 0.22, shadow: 0 }
 ];
