@@ -112,6 +112,7 @@ function factDensity(text) {
 function allowedSet(siteId, productId = null) {
   const sources = [];
   for (const f of evidence.allowedFacts(siteId)) sources.push(f.value);
+  for (const t of require('./site-documents').documentTexts(siteId)) sources.push(t);
   if (productId) {
     const p = get('SELECT * FROM products WHERE id=?', [productId]);
     if (p) {

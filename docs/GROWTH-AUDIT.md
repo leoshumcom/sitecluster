@@ -56,3 +56,20 @@ SiteCluster **适合做站群生产与部署中枢**，**不适合直接做流�
 
 验证：`npm test` 连续多轮 **67/67 通过**（基线 51 项 + 新增 16 项），开源库与私有库 `main` 已同步。
 真实词库、GSC 凭据、主体证据、产品 CSV、实拍图仍需人工实测后放入 `private/sites/<domain>/` 并导入，系统不会自动伪造。
+
+## 7. 二次评估后的定向修复（2026-12-29）
+
+针对「90 分门禁后自动产能塌方」「真实词库供应」「跨站 E-E-A-T 浅层审计」「静态站询盘闭环」「GSC 监控截断」逐项落地：
+
+| # | 落地改动 | 关键文件 |
+|---|---|---|
+| 1 | 词库导入器自动识别 Ahrefs / Semrush / GKP / 中文 CSV 表头、分号分隔、BOM、`"2,400"` / `12K` / `KD 42%` 数值；空值保持 0，不伪造 | `server/content-pipeline.js`, `public/app.js` |
+| 2 | 后台新增 Google Keyword Planner（Google Ads API）OAuth 凭据加密配置与 `generateKeywordIdeas` 真实拉取，直接按实测搜索量/竞争度导入 | `server/keyword-planner.js`, `server/api.js` |
+| 3 | 后台人工资料上传（规格表/案例/FAQ/认证/技术文档），自动抽取「字段: 值」与含实测数值/标准号的事实，进入事实白名单；资料段落按页面主题相关度分配，AI 提示词注入相关事实与摘录、`maxTokens` 提至 6000、要求 1200–2000 词深度正文 | `server/site-documents.js`, `server/content-pipeline.js`, `server/fact-check.js`, `public/app.js` |
+| 4 | 质检评分校准：信息增益与有效篇幅联动，300 词事实罗列降至 84 分以下被 90 分门禁拦截；600–800 词以上有来源、高唯一率正文可过 | `server/content-pipeline.js`, `tests/batch12.test.js` |
+| 5 | 跨站 E-E-A-T 深度审计：除主体字段外覆盖产品 SKU/规格、上传资料段落、证据话术、图片 phash、设计骨架前缀、站级 5-gram 相似度，分 critical/warning 分级呈现 | `server/assets.js`, `public/app.js` |
+| 6 | 询盘闭环：每站默认 `sales@<domain>`（可单独覆盖），线索入库后按域名投递到该站 sales 邮箱并可抄送统一邮箱；支持 Webhook / Resend / SMTP（465 隐式 TLS、587 STARTTLS），含投递记录与测试投递 | `server/mailer.js`, `server/leads.js`, `server/api.js`, `public/app.js` |
+| 7 | GSC 查询维度 `query×page` 分页拉取（25000 行/页，最多 8 页）并事务化写入；抓取错误接口失败显式标 `crawlErrorsError`，不再静默显示 0；索引覆盖率标注数据来源 | `server/growth.js`, `server/gsc.js` |
+| 8 | 修复既有隐藏缺陷：`gsc.loadCredentials/getAccessToken/resolveSiteUrl` 未导出导致增长闭环同步失败 | `server/gsc.js` |
+
+验证：`npm test` 连续多轮 **74/74 通过**（基线 51 + 前轮 16 + 本轮 7）。真实词库、GSC OAuth、AI Key、邮件通道与每站独立业务资产仍需人工配置，系统不伪造任何数据。

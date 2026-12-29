@@ -21,11 +21,14 @@ const {
 } = require('./deployer');
 const { queue } = require('./queue');
 const leads = require('./leads');
+const mailer = require('./mailer');
 const products = require('./products');
 const crawler = require('./crawler');
 const images = require('./image-recipes');
 const evidence = require('./evidence');
 const factChecker = require('./fact-check');
+const keywordPlanner = require('./keyword-planner');
+const siteDocuments = require('./site-documents');
 require('./content-tasks');
 require('./product-tasks');
 require('./growth-tasks');
@@ -72,7 +75,8 @@ function serializeSite(row) {
     account_name: get('SELECT name FROM accounts WHERE id=?', [row.account_id])?.name || '',
     account_mode: get('SELECT mode FROM accounts WHERE id=?', [row.account_id])?.mode || '',
     template_name: get('SELECT name FROM templates WHERE id=?', [row.template_id])?.name || row.template_id,
-    design_skeleton: get('SELECT skeleton FROM design_profiles WHERE site_id=? AND is_active=1', [row.id])?.skeleton || ''
+    design_skeleton: get('SELECT skeleton FROM design_profiles WHERE site_id=? AND is_active=1', [row.id])?.skeleton || '',
+    leadEmailEffective: row.lead_email ? row.lead_email : (parseJson(row.config_json).leadEmail || `sales@${row.domain}`)
   };
 }
 
@@ -278,8 +282,18 @@ async function handleApi(req, res, url, preloadedBody) {
     }
     const fields = [];
     const params = [];
-    for (const key of ['name', 'account_id', 'template_id', 'status', 'ssl_mode', 'onboarding_status', 'page_count']) {
-      if (body[key] !== undefined) { fields.push(`${key}=?`); params.push(body[key]); }
+    for (const key of ['name', 'account_id', 'template_id', 'status', 'ssl_mode', 'onboarding_status', 'page_count', 'lead_email']) {
+      if (body[key] !== undefined) {
+        if (key === 'lead_email' && String(body[key] || '').trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(body[key]).trim())) {
+          return fail(res, 400, '站点询盘邮箱格式不正确');
+        }
+        fields.push(`${key}=?`); params.push(key === 'lead_email' ? String(body[key] || '').trim() : body[key]);
+      }
+    }
+    if (body.leadEmail !== undefined) {
+      const mail = String(body.leadEmail || '').trim();
+      if (mail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail)) return fail(res, 400, '站点询盘邮箱格式不正确');
+      fields.push('lead_email=?'); params.push(mail);
     }
     if (body.config !== undefined) {
       const cfg = { ...(body.config || {}) };
@@ -386,7 +400,32 @@ async function handleApi(req, res, url, preloadedBody) {
   if (seg[0] === 'sites' && seg[2] === 'keywords' && seg[3] === 'import' && method === 'POST') {
     try {
       const rows = body.rows !== undefined ? body.rows : (body.csv || body.json || body.text || '');
-      return json(res, pipeline.importKeywords(seg[1], rows, { metricsSource: body.metricsSource || 'verified' }));
+      const r = pipeline.importKeywords(seg[1], rows, { metricsSource: body.metricsSource || 'verified' });
+      if (body.source) log({ level: 'info', scope: 'content', targetId: seg[1], action: 'keywords.import.source', message: `词库来源：${body.source}` });
+      return json(res, r);
+    } catch (err) { return fail(res, 400, err.message); }
+  }
+  // Google Keyword Planner（Google Ads API）真实词库接入
+  if (path === '/api/keyword-planner/status' && method === 'GET') {
+    return json(res, keywordPlanner.credentialsStatus());
+  }
+  if (path === '/api/keyword-planner/credentials' && method === 'POST') {
+    try { return json(res, keywordPlanner.saveCredentials(body)); }
+    catch (err) { return fail(res, 400, err.message); }
+  }
+  if (path === '/api/keyword-planner/credentials' && method === 'DELETE') {
+    return json(res, keywordPlanner.clearCredentials());
+  }
+  if (path === '/api/keyword-planner/ideas' && method === 'POST') {
+    try {
+      const r = await keywordPlanner.generateKeywordIdeas(body);
+      let imported = null;
+      if (body.siteId && body.import !== false && r.rows.length) {
+        imported = pipeline.importKeywords(body.siteId, r.rows, { metricsSource: 'verified' });
+        log({ level: 'success', scope: 'content', targetId: body.siteId, action: 'keywords.gkp.import',
+          message: `Google Keyword Planner 导入 ${imported.inserted + imported.updated} 条实测词` });
+      }
+      return json(res, { ...r, imported });
     } catch (err) { return fail(res, 400, err.message); }
   }
   if (seg[0] === 'sites' && seg[2] === 'keywords' && method === 'GET') {
@@ -534,6 +573,18 @@ async function handleApi(req, res, url, preloadedBody) {
     try { return json(res, assetLoader.importPrivateSite(body.siteId)); }
     catch (err) { return fail(res, 400, err.message); }
   }
+  // 后台人工上传资料：规格表/案例/FAQ/技术文档，事实自动抽取并进入内容引擎
+  if (seg[0] === 'sites' && seg[2] === 'documents' && seg.length === 3 && method === 'GET') {
+    return json(res, { items: siteDocuments.listDocuments(seg[1]), categories: siteDocuments.CATEGORIES });
+  }
+  if (seg[0] === 'sites' && seg[2] === 'documents' && seg.length === 3 && method === 'POST') {
+    try { return json(res, siteDocuments.upsertDocument(seg[1], body)); }
+    catch (err) { return fail(res, 400, err.message); }
+  }
+  if (seg[0] === 'sites' && seg[2] === 'documents' && seg.length === 4 && method === 'DELETE') {
+    try { return json(res, siteDocuments.deleteDocument(seg[1], seg[3])); }
+    catch (err) { return fail(res, 400, err.message); }
+  }
   if (path === '/api/content/overview' && method === 'GET') {
     const sites = all('SELECT id, domain, page_count FROM sites');
     const items = sites.map((s) => ({ id: s.id, domain: s.domain, ...pipeline.contentStats(s.id) }));
@@ -679,6 +730,25 @@ async function handleApi(req, res, url, preloadedBody) {
   if (path === '/api/leads/config' && method === 'PATCH') {
     try { return json(res, { endpoint: leads.setEndpoint(body.endpoint) }); }
     catch (err) { return fail(res, 400, err.message); }
+  }
+  if (path === '/api/leads/mail-config' && method === 'GET') {
+    return json(res, {
+      config: mailer.configStatus(),
+      recipients: all('SELECT id, domain, lead_email FROM sites ORDER BY domain').map((s) => ({
+        siteId: s.id, domain: s.domain, email: mailer.resolveLeadEmail(s.id)
+      }))
+    });
+  }
+  if (path === '/api/leads/mail-config' && (method === 'POST' || method === 'PATCH')) {
+    try { return json(res, mailer.saveConfig(body)); }
+    catch (err) { return fail(res, 400, err.message); }
+  }
+  if (path === '/api/leads/mail-test' && method === 'POST') {
+    try { return json(res, await mailer.sendTestEmail(body.siteId)); }
+    catch (err) { return fail(res, 400, err.message); }
+  }
+  if (path === '/api/leads/notifications' && method === 'GET') {
+    return json(res, { items: mailer.listNotifications(url.searchParams.get('limit')) });
   }
   if (path === '/api/leads/batch' && method === 'POST') {
     try { return json(res, leads.batchUpdate(body.ids, { status: body.status, note: body.note })); }

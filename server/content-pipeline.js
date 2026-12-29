@@ -9,6 +9,7 @@ const { renderPageHtml, auditFiles, renderProfileCss, mergeConfig } = require('.
 const i18n = require('./i18n');
 const factChecker = require('./fact-check');
 const evidence = require('./evidence');
+const siteDocuments = require('./site-documents');
 function parseJson(str, fallback = {}) {
   try { return JSON.parse(str || '{}'); } catch { return fallback; }
 }
@@ -177,6 +178,83 @@ function parseCsvLine(line) {
   return out;
 }
 
+/** 支持带引号字段、字段内逗号/换行的完整 CSV 解析，自动识别逗号/分号/制表符 */
+function parseDelimitedCsv(text) {
+  const clean = String(text || '').replace(/^\uFEFF/, '');
+  const head = clean.split(/\r?\n/)[0] || '';
+  const delim = (head.split('\t').length > head.split(',').length && head.includes('\t')) ? '\t'
+    : (head.includes(';') && !head.includes(',')) ? ';' : ',';
+  const table = [];
+  let row = [];
+  let cell = '';
+  let quoted = false;
+  for (let i = 0; i < clean.length; i++) {
+    const ch = clean[i];
+    if (quoted) {
+      if (ch === '"' && clean[i + 1] === '"') { cell += '"'; i++; }
+      else if (ch === '"') quoted = false;
+      else cell += ch;
+    } else if (ch === '"') quoted = true;
+    else if (ch === delim) { row.push(cell.trim()); cell = ''; }
+    else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && clean[i + 1] === '\n') i++;
+      row.push(cell.trim());
+      if (row.some((c) => c !== '')) table.push(row);
+      row = []; cell = '';
+    } else cell += ch;
+  }
+  row.push(cell.trim());
+  if (row.some((c) => c !== '')) table.push(row);
+  return table;
+}
+
+/** 清洗 Ahrefs / Semrush / GKP 的数字格式，如 "1,234" / "12K" / "1.2M" / "KD 38%" */
+function parseMetricNumber(value) {
+  if (value === undefined || value === null) return NaN;
+  const raw = String(value).trim().replace(/[,_\s]/g, '');
+  if (!raw || /^(-|—)$/.test(raw)) return NaN;
+  const m = raw.match(/^[^0-9-]*(\d+(?:\.\d+)?)([kKmM])?%?$/);
+  if (!m) return NaN;
+  const mult = m[2] === 'M' || m[2] === 'm' ? 1e6 : m[2] === 'K' || m[2] === 'k' ? 1e3 : 1;
+  return Number(m[1]) * mult;
+}
+
+function normalizeIntent(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  if (/commercial|商业|调查/.test(s)) return 'commercial';
+  if (/informational|info|信息|科普|指南/.test(s)) return 'informational';
+  if (/transactional|transaction|交易|购买|询价/.test(s)) return 'transactional';
+  if (/local|navigational|本地|导航/.test(s)) return 'local';
+  return undefined;
+}
+
+function normalizePageType(raw) {
+  const s = String(raw || '').trim().toLowerCase();
+  if (INTENTS.includes(s)) return undefined;
+  if (/pillar|支柱|hub/.test(s)) return 'pillar';
+  if (/product|产品|商品/.test(s)) return 'product';
+  if (/region|market|市场|地区/.test(s)) return 'region';
+  if (/faq|问答/.test(s)) return 'faq';
+  if (/article|insight|blog|文章/.test(s)) return 'article';
+  if (/cluster|topic|主题|簇/.test(s)) return 'cluster';
+  return undefined;
+}
+
+const KEYWORD_HEADER_ALIASES = {
+  keyword: ['keyword', 'keywords', 'keywordidea', 'keywordideas', 'term', 'query', '关键词', '主关键词', '词'],
+  volume: ['volume', 'searchvolume', 'monthlyvolume', 'avgmonthlysearches', 'averagemonthlysearches', 'globalsearchvolume', 'globalsearches', 'searches', '搜索量', '月搜索量', '平均月搜索量', '全球月搜索量'],
+  difficulty: ['difficulty', 'kd', 'kdpercent', 'keyworddifficulty', 'competition', 'competitionlevel', '难度', '关键词难度', '竞争度'],
+  cluster: ['cluster', 'topic', 'parenttopic', 'tags', 'tag', 'category', 'group', '簇', '主题', '父主题', '分类', '标签'],
+  intent: ['intent', 'searchintent', '意图', '搜索意图'],
+  page_type: ['pagetype', 'type', 'pagetypehint', '页面类型', '类型'],
+  region: ['region', 'country', 'location', 'targetcountry', 'geo', '地区', '国家', '目标市场'],
+  language: ['language', 'lang', '语种', '语言']
+};
+
+/**
+ * 解析 Ahrefs / Semrush / Google Keyword Planner / 自定义 CSV 或 JSON。
+ * 只读取真实导出的指标，缺失或空值一律保持 0，不推算、不伪造。
+ */
 function parseKeywordRows(input) {
   let rows = input;
   if (typeof input === 'string') {
@@ -186,31 +264,39 @@ function parseKeywordRows(input) {
       const parsed = JSON.parse(text);
       rows = Array.isArray(parsed) ? parsed : (parsed.keywords || parsed.items || []);
     } else {
-      const lines = text.split(/\r?\n/).filter((l) => l.trim());
-      const header = parseCsvLine(lines.shift() || '').map((h) => h.toLowerCase().replace(/[^a-z0-9]/g, ''));
+      const table = parseDelimitedCsv(text);
+      if (table.length < 2) return [];
+      const header = table.shift().map((h) => h.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]/g, ''));
       const idx = (names) => header.findIndex((h) => names.includes(h));
-      const iKw = idx(['keyword', 'keywords', '关键词', 'term', 'query']);
-      // 兼容中英文表头；找不到关键词列时默认第一列
-      const kwCol = iKw >= 0 ? iKw : 0;
-      const cols = {
-        volume: idx(['volume', 'searchvolume', 'searches', '搜索量', '月搜索量']),
-        difficulty: idx(['difficulty', 'kd', '难度']),
-        cluster: idx(['cluster', 'topic', '簇', '主题']),
-        intent: idx(['intent', '意图']),
-        page_type: idx(['pagetype', 'type', '页面类型']),
-        region: idx(['region', 'country', '地区']),
-        language: idx(['language', 'lang', '语种'])
-      };
-      rows = lines.map((line) => {
-        const cells = parseCsvLine(line);
+      const cols = {};
+      for (const [field, aliases] of Object.entries(KEYWORD_HEADER_ALIASES)) cols[field] = idx(aliases);
+      const kwCol = cols.keyword >= 0 ? cols.keyword : 0;
+      rows = table.map((cells) => {
         const row = { keyword: cells[kwCol] || '' };
-        for (const [k, i] of Object.entries(cols)) if (i >= 0 && cells[i] !== undefined) row[k] = cells[i];
+        for (const [field, i] of Object.entries(cols)) {
+          if (i < 0 || cells[i] === undefined || cells[i] === '') continue;
+          if (field === 'keyword') continue;
+          if (field === 'volume' || field === 'difficulty') {
+            const num = parseMetricNumber(cells[i]);
+            if (Number.isFinite(num)) row[field] = num;
+          } else if (field === 'intent') {
+            const v = normalizeIntent(cells[i]);
+            if (v) row.intent = v;
+          } else if (field === 'page_type') {
+            const v = normalizePageType(cells[i]);
+            if (v) row.page_type = v;
+          } else row[field] = cells[i];
+        }
         return row;
       });
     }
   }
   if (!Array.isArray(rows)) throw new Error('关键词数据必须是数组、JSON 或 CSV 文本');
-  return rows.filter((r) => r && String(r.keyword || '').trim());
+  return rows.filter((r) => r && String(r.keyword || '').trim()).map((r) => ({
+    ...r,
+    volume: Number.isFinite(parseMetricNumber(r.volume)) ? Math.max(0, parseMetricNumber(r.volume)) : 0,
+    difficulty: Number.isFinite(parseMetricNumber(r.difficulty)) ? Math.max(0, Math.min(100, parseMetricNumber(r.difficulty))) : 0
+  }));
 }
 
 function importKeywords(siteId, input, { metricsSource = 'verified' } = {}) {
@@ -367,21 +453,37 @@ function collectSiteFacts(siteId) {
   const entity = evidence.getEntity(siteId) || {};
   const products = require('./products').siteProducts(siteId) || [];
   const raw = evidence.allowedFacts(siteId) || [];
+  const docs = siteDocuments.documentFacts(siteId);
   const seen = new Set();
   const structured = [];
-  for (const f of raw) {
+  for (const f of [...raw, ...docs.facts]) {
     const value = String(f.value || '').replace(/\s+/g, ' ').trim();
     if (!value || value.length < 2 || value.length > 300) continue;
     const source = String(f.source || '');
     const isStructured = source.startsWith('product.') || source.startsWith('entity.')
-      || source.includes('.fact.') || /^evidence\.[a-z_]+\.(summary|body)$/.test(source);
+      || source.startsWith('document.') || source.includes('.fact.')
+      || /^evidence\.[a-z_]+\.(summary|body)$/.test(source);
     if (!isStructured) continue;
     const key = value.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
     structured.push({ value, source });
   }
-  return { entity, products, facts: structured };
+  return { entity, products, facts: structured, excerpts: docs.excerpts, documentCount: docs.documentCount };
+}
+
+/** 按页面关键词与章节主题对事实/资料段落排序，让不同主题簇优先使用不同事实，压低站内撞车 */
+function rankFactsForPage(facts, page, sections = [], stableKey = '') {
+  const topic = semanticTokens(`${page.title || ''} ${page.path || ''} ${(sections || []).join(' ')}`);
+  const scored = (facts || []).map((f, i) => {
+    const tokens = semanticTokens(f.value);
+    let overlap = 0;
+    for (const t of tokens) if (topic.has(t)) overlap++;
+    const coverage = topic.size ? overlap / Math.sqrt(topic.size) : 0;
+    const jitter = (hashInt(`${stableKey}:${i}:rank`) % 1000) / 1000;
+    return { f, score: coverage * 10 + Math.min(1.5, jitter) };
+  });
+  return scored.sort((a, b) => b.score - a.score || a.f.source.localeCompare(b.f.source)).map((x) => x.f);
 }
 
 function localContent(page, cfg, allPages, index, ctx = {}) {
@@ -418,18 +520,29 @@ function localContent(page, cfg, allPages, index, ctx = {}) {
     ? `${isZh ? '企业主体核验记录' : 'Verified company entity'}: ${entityRows.map(([k, en, zh]) => `${isZh ? zh : en} ${entity[k]}`).join('; ')}${certList.length ? `; ${isZh ? '认证编号' : 'Certifications'} ${certList.join(', ')}` : ''} (来源: entity).`
     : '';
 
-  // 每页选取低重叠的事实窗口 + 1 条轮换长证据正文：保证单页信息量，同时压低站内相似度
+  // 按页面主题相关度排序事实池，再在相关区间内稳定滑窗：主题不同则事实不同，压低站内撞车
   const stableKey = `${page.site_id}:${page.path || page.title || page.id}`;
-  const longFacts = facts.filter((f) => f.value.length > 90);
-  const shortFacts = facts.filter((f) => f.value.length <= 90);
-  const windowSize = Math.min(16, Math.max(8, Math.ceil(shortFacts.length / 5)));
-  const start = shortFacts.length > windowSize
-    ? hashInt(`${stableKey}:win`) % (shortFacts.length - windowSize + 1)
+  const ranked = rankFactsForPage(facts, page, sections, stableKey);
+  const longFacts = ranked.filter((f) => f.value.length > 90);
+  const shortFacts = ranked.filter((f) => f.value.length <= 90);
+  const windowSize = Math.min(24, Math.max(10, Math.ceil(shortFacts.length / 3)));
+  const maxStart = shortFacts.length > windowSize
+    ? Math.min(shortFacts.length - windowSize + 1, Math.max(1, Math.ceil(shortFacts.length * 0.45)))
     : 0;
+  const start = maxStart > 0 ? hashInt(`${stableKey}:win`) % maxStart : 0;
+  const longPool = longFacts.slice(0, Math.min(10, Math.max(3, Math.ceil(longFacts.length * 0.4))));
   const chosen = [
-    ...(longFacts.length ? [longFacts[hashInt(`${stableKey}:long`) % longFacts.length]] : []),
+    ...(longPool.length ? [longPool[hashInt(`${stableKey}:long`) % longPool.length]] : []),
     ...shortFacts.slice(start, start + windowSize)
   ];
+  // 人工上传资料按主题匹配 2 段不同摘录，作为该页的独立信息增益来源
+  const rankedExcerpts = rankFactsForPage(data.excerpts || [], page, sections, `${stableKey}:ex`);
+  const exPool = rankedExcerpts.slice(0, Math.min(6, rankedExcerpts.length));
+  const exIdx = exPool.length ? hashInt(`${stableKey}:exidx`) % exPool.length : 0;
+  const matchedExcerpts = exPool.length ? [
+    exPool[exIdx],
+    ...(exPool.length > 1 ? [exPool[(exIdx + 1 + (hashInt(`${stableKey}:exidx2`) % Math.max(1, exPool.length - 1))) % exPool.length]] : [])
+  ].filter(Boolean) : [];
   const includeEntity = hashInt(`${stableKey}:ent`) % 2 === 0;
 
   const blocks = [];
@@ -447,13 +560,16 @@ function localContent(page, cfg, allPages, index, ctx = {}) {
     }
     if (s === sections.length - 1 && products.length) {
       const offset = hashInt(`${stableKey}:prod`) % products.length;
-      const lines = [0, 1, 2].map((i) => products[(offset + i) % products.length]).filter(Boolean).map((p) => {
+      const lines = [0, 1, 2, 3, 4].map((i) => products[(offset + i) % products.length]).filter(Boolean).map((p) => {
         const specs = parseJson(p.specs_json, {});
         const pairs = Object.entries(specs).slice(0, 6).map(([k, v]) => `${k}: ${v}`).join('; ');
         const apps = Array.isArray(p.applications) ? p.applications.slice(0, 3).join(', ') : '';
         return `${p.title || p.sku} (SKU ${p.sku})${p.moq ? `, MOQ ${p.moq}` : ''}${p.lead_time ? `, lead time ${p.lead_time}` : ''}${pairs ? `, specs: ${pairs}` : ''}${apps ? `, applications: ${apps}` : ''}`;
       });
       sentences.push(`Product master data: ${lines.join(' | ')} (来源: product_site_map).`);
+    }
+    if (s === sections.length - 1 && matchedExcerpts.length) {
+      for (const ex of matchedExcerpts) sentences.push(`${ex.value.slice(0, 900)}（来源：${ex.source}）。`);
     }
     blocks.push({ h: s === 0 ? `${sections[s]} — ${kw}` : sections[s], p: sentences.join(' ') });
   }
@@ -575,15 +691,17 @@ function qualityMetrics(page, html, content, audit, factCheck = {}, sim = { pass
   const factCount = Number(factCheck.factCount) || sourceTags;
   const per100Words = Number(factCheck.per100Words) || 0;
 
-  // 信息增益 40：事实密度、独立事实数、有效篇幅、主题覆盖、章节差异
+  // 信息增益 40：事实密度、独立事实数与有效篇幅联动（压低短事实罗列凑分）、章节覆盖
   let informationGain = 0;
   if (per100Words >= 1) informationGain += 10;
-  if (factCount >= 6) informationGain += 10;
-  else if (factCount >= 3) informationGain += 5;
-  if (words >= 800) informationGain += 15;
-  else if (words >= 300) informationGain += 12;
-  else if (words >= 150) informationGain += 9;
-  else if (words >= 120) informationGain += 6;
+  if (factCount >= 6) informationGain += words >= 450 ? 10 : 4;
+  else if (factCount >= 3) informationGain += words >= 450 ? 5 : 2;
+  if (words >= 1200) informationGain += 18;
+  else if (words >= 800) informationGain += 16;
+  else if (words >= 450) informationGain += 12;
+  else if (words >= 300) informationGain += 7;
+  else if (words >= 150) informationGain += 4;
+  else if (words >= 120) informationGain += 2;
   if (distinctHeadings >= 3) informationGain += 5;
   else if (distinctHeadings >= 2) informationGain += 3;
 
@@ -643,7 +761,10 @@ async function draftPage(pageId, { useAi = true } = {}) {
   let engine = 'data-local';
   const factsCtx = collectSiteFacts(site.id);
   const linkRows = all('SELECT id, cluster, page_type, volume, metrics_source FROM keyword_clusters WHERE site_id=?', [site.id]);
-  const verifiedValues = [...new Set(factsCtx.facts.map((f) => f.value))].slice(0, 20);
+  const outlineForPrompt = parseJson(page.outline_json, {});
+  const stableKeyForPrompt = `${site.id}:${page.path || page.title || page.id}`;
+  const rankedForPrompt = rankFactsForPage(factsCtx.facts, page, outlineForPrompt.sections || [], stableKeyForPrompt);
+  const verifiedValues = [...new Set(rankedForPrompt.map((f) => f.value))].slice(0, 45);
 
   if (!localSupported && !(useAi && ai.hasConfiguredProvider())) {
     run("UPDATE pages SET status='failed', updated_at=? WHERE id=?", [now(), page.id]);
@@ -654,14 +775,18 @@ async function draftPage(pageId, { useAi = true } = {}) {
 
   if (useAi && ai.hasConfiguredProvider()) {
     try {
-      const outline = parseJson(page.outline_json, {});
+      const outline = outlineForPrompt;
+      const excerpts = rankFactsForPage(factsCtx.excerpts || [], page, outline.sections || [], `${stableKeyForPrompt}:ex`)
+        .slice(0, 3).map((e) => ({ source: e.source, text: String(e.value).slice(0, 700) }));
       const prompt = `Write a genuinely useful, in-depth B2B export landing page draft entirely in ${langName}.
-Brand: ${cfg.brand}. Domain: ${cfg.domain}. Target keyword: "${page.title}". Page type: ${page.page_type}.
-Sections: ${JSON.stringify(outline.sections || [])}. FAQs: ${JSON.stringify((outline.faqs || []).map((f) => f.q))}.
-Return STRICT JSON: {"blocks":[{"h":"heading","p":"150-220 words of specific, non-boilerplate copy"}],"faqs":[{"q":"...","a":"..."}]}.
-Rules: write ALL text solely in ${langName}, never mix English or other languages; no generic filler; include concrete specifications, buyer decision criteria, application constraints and comparison logic; never repeat the same sentence structure across sections; do not mention other domains or platforms.
-Site-verified facts (use only these; NEVER invent other standards, certificate numbers, test reports or specifications): ${JSON.stringify(verifiedValues)}.`;
-      const resp = await ai.chat({ task: 'draft', system: 'Return only valid JSON. No markdown.', user: prompt, json: true, maxTokens: 4200 });
+Brand: ${cfg.brand}. Domain: ${cfg.domain}. Target keyword: "${page.title}". Page type: ${page.page_type}. Region: ${page.region || 'global'}.
+Sections (use ALL of these as H2 headings, 5-7 sections): ${JSON.stringify(outline.sections || [])}.
+FAQ questions to answer: ${JSON.stringify((outline.faqs || []).map((f) => f.q))}.
+Return STRICT JSON: {"blocks":[{"h":"heading","p":"200-320 words of specific, non-boilerplate copy with source: tags"}],"faqs":[{"q":"...","a":"60-100 words answer"}]}.
+Rules: write ALL text solely in ${langName}; never mix languages; no generic filler; target 1200-2000 words total across all sections; include exact specifications, buyer decision criteria, application constraints, tolerance/comparison logic and sourcing considerations specific to THIS keyword; never repeat the same sentence structure or opening across sections; do not mention other domains or platforms; append " (source: <source label>)" after each paragraph that cites a verified fact or uploaded document.
+Site-verified facts and uploaded source materials (use ONLY these; NEVER invent standards, certificate numbers, test reports or measurements): ${JSON.stringify(verifiedValues)}.
+Uploaded document excerpts: ${JSON.stringify(excerpts)}.`;
+      const resp = await ai.chat({ task: 'draft', system: 'Return only valid JSON. No markdown.', user: prompt, json: true, maxTokens: 6000 });
       if (Array.isArray(resp.blocks) && resp.blocks.length) {
         content = {
           blocks: resp.blocks,
@@ -778,5 +903,5 @@ function contentStats(siteId) {
 module.exports = {
   expandKeywords, importKeywords, parseKeywordRows, keywordStats,
   buildSitemap, draftPage, draftBatch, reviewPages, contentStats, qualityMetrics,
-  syncPageCount, localKeywords, localOutline, pathForKeyword, internalLinksFor, collectSiteFacts
+  syncPageCount, localKeywords, localOutline, pathForKeyword, internalLinksFor, collectSiteFacts, rankFactsForPage
 };

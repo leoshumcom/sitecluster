@@ -1,6 +1,6 @@
 'use strict';
 
-const { all, get, run, log, now } = require('./db');
+const { db, all, get, run, log, now } = require('./db');
 const gsc = require('./gsc');
 const { queue } = require('./queue');
 
@@ -16,17 +16,21 @@ const fmtDate = (d) => d.toISOString().slice(0, 10);
 function importQueryMetrics(siteId, rows = []) {
   const stamp = now();
   let inserted = 0;
-  for (const r of rows) {
-    if (!r || !r.query) continue;
-    run(`INSERT INTO gsc_query_metrics (id, site_id, date, query, page_path, impressions, clicks, ctr, position, created_at)
+  const stmt = db.prepare(`INSERT INTO gsc_query_metrics (id, site_id, date, query, page_path, impressions, clicks, ctr, position, created_at)
          VALUES (?,?,?,?,?,?,?,?,?,?)
          ON CONFLICT(site_id, date, query, page_path) DO UPDATE SET
-           impressions=excluded.impressions, clicks=excluded.clicks, ctr=excluded.ctr, position=excluded.position`,
-      [uid('gq'), siteId, String(r.date || stamp.slice(0, 10)), String(r.query).trim(),
+           impressions=excluded.impressions, clicks=excluded.clicks, ctr=excluded.ctr, position=excluded.position`);
+  db.exec('BEGIN');
+  try {
+    for (const r of rows) {
+      if (!r || !r.query) continue;
+      stmt.run(uid('gq'), siteId, String(r.date || stamp.slice(0, 10)), String(r.query).trim(),
         String(r.page_path || '/'), Math.max(0, Number(r.impressions) || 0), Math.max(0, Number(r.clicks) || 0),
-        Number(r.ctr) || 0, Number(r.position) || 0, stamp]);
-    inserted++;
-  }
+        Number(r.ctr) || 0, Number(r.position) || 0, stamp);
+      inserted++;
+    }
+    db.exec('COMMIT');
+  } catch (err) { db.exec('ROLLBACK'); throw err; }
   return { siteId, imported: inserted };
 }
 
@@ -53,24 +57,41 @@ async function syncGscGrowth(siteId, { days = 7, accessToken = '', cred = null }
   const start = new Date(end.getTime() - (Math.max(1, Math.min(90, Number(days) || 7)) - 1) * 86400000);
   const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
 
-  // 1) 查询维度：真实关键词/页面曝光、点击、排名
-  const qRes = await fetch(`${GSC_API}/sites/${encodeURIComponent(propertyUrl)}/searchAnalytics/query`, {
-    method: 'POST', headers,
-    body: JSON.stringify({ startDate: fmtDate(start), endDate: fmtDate(end), dimensions: ['query', 'page', 'date'], rowLimit: 25000 })
-  });
-  const qData = await qRes.json().catch(() => ({}));
-  if (!qRes.ok) throw new Error(`GSC 查询维度抓取失败 (${propertyUrl}): ${qData.error?.message || `HTTP ${qRes.status}`}`);
-  const queryRows = (qData.rows || []).map((r) => ({
-    query: r.keys?.[0] || '', page_path: gsc.normalizePath ? gsc.normalizePath(r.keys?.[1] || '/') : String(r.keys?.[1] || '/'),
-    date: r.keys?.[2] || fmtDate(end), impressions: Number(r.impressions || 0),
-    clicks: Number(r.clicks || 0), ctr: Number(r.ctr || 0), position: Number(r.position || 0)
-  }));
+  // 1) 查询维度：分页拉取真实关键词/页面曝光、点击、排名，避免 25000 行截断
+  const QUERY_PAGE_SIZE = 25000;
+  const MAX_QUERY_PAGES = 8;
+  const queryRows = [];
+  let queryPages = 0;
+  let queryTruncated = false;
+  for (let page = 0; page < MAX_QUERY_PAGES; page++) {
+    const qRes = await fetch(`${GSC_API}/sites/${encodeURIComponent(propertyUrl)}/searchAnalytics/query`, {
+      method: 'POST', headers,
+      body: JSON.stringify({
+        startDate: fmtDate(start), endDate: fmtDate(end),
+        dimensions: ['query', 'page'], rowLimit: QUERY_PAGE_SIZE, startRow: page * QUERY_PAGE_SIZE
+      })
+    });
+    const qData = await qRes.json().catch(() => ({}));
+    if (!qRes.ok) throw new Error(`GSC 查询维度抓取失败 (${propertyUrl}): ${qData.error?.message || `HTTP ${qRes.status}`}`);
+    const rows = qData.rows || [];
+    queryPages++;
+    for (const r of rows) {
+      queryRows.push({
+        query: r.keys?.[0] || '',
+        page_path: gsc.normalizePath ? gsc.normalizePath(r.keys?.[1] || '/') : String(r.keys?.[1] || '/'),
+        date: fmtDate(end), impressions: Number(r.impressions || 0),
+        clicks: Number(r.clicks || 0), ctr: Number(r.ctr || 0), position: Number(r.position || 0)
+      });
+    }
+    if (rows.length < QUERY_PAGE_SIZE) break;
+    if (page === MAX_QUERY_PAGES - 1) queryTruncated = true;
+  }
   const importedQueries = importQueryMetrics(siteId, queryRows).imported;
 
   // 2) 页面级统计（供诊断、衰减复盘、索引覆盖率）
   const pageSummary = await gsc.fetchSite(siteId, { days, accessToken: token, cred: c });
 
-  // 3) Sitemap 索引状态（submitted / indexed）
+  // 3) Sitemap 索引状态（submitted / indexed），失败原因可见
   let submitted = 0;
   let indexed = 0;
   let sitemapDetail = {};
@@ -84,10 +105,10 @@ async function syncGscGrowth(siteId, { days = 7, accessToken = '', cred = null }
       submitted = items.reduce((a, x) => a + x.submitted, 0);
       indexed = items.reduce((a, x) => a + x.indexed, 0);
       sitemapDetail = { sitemaps: items };
-    }
-  } catch {}
+    } else sitemapDetail = { sitemapError: `HTTP ${smRes.status}` };
+  } catch (err) { sitemapDetail = { sitemapError: err.message }; }
 
-  // 4) 抓取错误统计
+  // 4) 抓取错误统计：旧接口若不可用必须显式记录，绝不静默当作 0
   let crawlErrors = 0;
   let errorDetail = {};
   try {
@@ -96,18 +117,23 @@ async function syncGscGrowth(siteId, { days = 7, accessToken = '', cred = null }
       const errData = await errRes.json().catch(() => ({}));
       const counts = errData.countsPerErrorType || {};
       crawlErrors = Object.values(counts).reduce((a, x) => a + (Number(x.count) || 0), 0);
-      errorDetail = { countsPerErrorType: counts };
-    }
-  } catch {}
+      errorDetail = { countsPerErrorType: counts, crawlErrorsAvailable: true };
+    } else errorDetail = { crawlErrorsAvailable: false, crawlErrorsError: `HTTP ${errRes.status}` };
+  } catch (err) { errorDetail = { crawlErrorsAvailable: false, crawlErrorsError: err.message }; }
 
-  const coverage = saveIndexStats(siteId, { submitted, indexed, crawlErrors, detail: { ...sitemapDetail, ...errorDetail } });
+  const coverage = saveIndexStats(siteId, {
+    submitted, indexed, crawlErrors,
+    detail: { ...sitemapDetail, ...errorDetail, queryPages, queryTruncated }
+  });
   syncRankTrackingFromGsc(siteId);
-  return { siteId, propertyUrl, queryRows: importedQueries, pageRows: pageSummary.imported, coverage };
+  return { siteId, propertyUrl, queryRows: importedQueries, queryRawRows: queryRows.length, queryPages, queryTruncated, pageRows: pageSummary.imported, coverage };
 }
 
 function indexCoverage(siteId) {
   const latest = get('SELECT * FROM gsc_index_stats WHERE site_id=? ORDER BY date DESC LIMIT 1', [siteId]);
   const publishedPages = get("SELECT COUNT(*) AS n FROM pages WHERE site_id=? AND status IN ('approved','published')", [siteId]).n;
+  let detail = {};
+  try { detail = JSON.parse(latest?.detail_json || '{}'); } catch {}
   const submitted = latest?.submitted || 0;
   const indexed = latest?.indexed || 0;
   return {
@@ -115,11 +141,17 @@ function indexCoverage(siteId) {
     date: latest?.date || null,
     submitted,
     indexed,
-    crawlErrors: latest?.crawl_errors || 0,
+    crawlErrors: detail.crawlErrorsAvailable === false ? null : (latest?.crawl_errors || 0),
+    crawlErrorsError: detail.crawlErrorsError || '',
+    sitemapError: detail.sitemapError || '',
+    queryPages: detail.queryPages || 0,
+    queryTruncated: Boolean(detail.queryTruncated),
     coveragePct: latest?.coverage_pct || 0,
+    coverageSource: submitted ? 'gsc_sitemap_indexed_over_submitted' : 'none',
     publishedPages,
     hasGscData: Boolean(latest),
-    fallbackCoveragePct: publishedPages ? Number((Math.min(indexed, publishedPages) / publishedPages * 100).toFixed(2)) : 0
+    fallbackCoveragePct: publishedPages ? Number((Math.min(indexed, publishedPages) / publishedPages * 100).toFixed(2)) : 0,
+    fallbackNote: '以 sitemap 已索引数 / 已发布页数估算，非 GSC 全站索引覆盖率报告'
   };
 }
 

@@ -315,5 +315,6 @@ function overview({ windowDays = 30 } = {}) {
 
 module.exports = {
   importMetrics, diagnose, normalizePath,
+  loadCredentials, getAccessToken, resolveSiteUrl,
   saveCredentials, clearCredentials, credentialsStatus, fetchSite, syncSite, syncAll, overview
 };

@@ -15,6 +15,7 @@ const images = require('../server/image-recipes');
 const { generateSiteFiles } = require('../server/site-generator');
 const { generateProfile, SKELETONS } = require('../server/design');
 const i18n = require('../server/i18n');
+const { seedTechDocuments } = require('./doc-fixtures');
 
 const PORT = 8798;
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -22,7 +23,7 @@ const ADMIN_PASSWORD = 'batch7-test-pass';
 
 function cleanDb() {
   for (const t of ['fingerprints', 'gsc_metrics', 'leads', 'evidence_items', 'site_entities', 'product_images', 'product_site_map', 'products', 'product_sources',
-    'design_profiles', 'pages', 'keyword_clusters', 'tasks', 'deployments', 'sites', 'accounts', 'logs', 'ai_providers', 'image_recipes']) {
+    'design_profiles', 'pages', 'keyword_clusters', 'tasks', 'deployments', 'sites', 'accounts', 'logs', 'ai_providers', 'image_recipes', 'site_documents']) {
     run(`DELETE FROM ${t}`);
   }
   const stamp = new Date().toISOString();
@@ -185,6 +186,7 @@ test('事实核验：密度、编造标准号/证书号/规格数值硬拦截与
     }, 'src_b7');
     if (prod) products.mapProduct(prod.id, 'site_b7_en');
   }
+  seedTechDocuments('site_b7_en', 'NV');
   const kw = await pipeline.expandKeywords('site_b7_en', { targetCount: 8, useAi: false });
   assert.ok(kw.inserted >= 8);
   const sm = await pipeline.buildSitemap('site_b7_en', { maxPages: 10 });

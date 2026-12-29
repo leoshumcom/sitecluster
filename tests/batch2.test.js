@@ -13,9 +13,10 @@ const evidence = require('../server/evidence');
 const products = require('../server/products');
 const gsc = require('../server/gsc');
 const ai = require('../server/ai');
+const { seedTechDocuments } = require('./doc-fixtures');
 
 function cleanDb() {
-  for (const t of ['fingerprints', 'gsc_metrics', 'leads', 'design_profiles', 'pages', 'keyword_clusters', 'tasks', 'deployments', 'sites', 'accounts', 'logs', 'site_entities', 'evidence_items', 'products', 'product_site_map', 'product_sources', 'product_images']) run(`DELETE FROM ${t}`);
+  for (const t of ['fingerprints', 'gsc_metrics', 'leads', 'design_profiles', 'pages', 'keyword_clusters', 'tasks', 'deployments', 'sites', 'accounts', 'logs', 'site_entities', 'evidence_items', 'products', 'product_site_map', 'product_sources', 'product_images', 'site_documents']) run(`DELETE FROM ${t}`);
   run("DELETE FROM settings WHERE key LIKE 'ai_%'");
   const stamp = new Date().toISOString();
   run("INSERT INTO accounts (id, name, mode, status, site_quota, page_quota, created_at, updated_at) VALUES ('acc_t','Test','demo','active',20,50000,?,?)", [stamp, stamp]);
@@ -51,6 +52,7 @@ function cleanDb() {
     if (p) seeded.push(p);
   }
   for (const p of seeded) products.mapProduct(p.id, 'site_t');
+  seedTechDocuments('site_t', 'TB');
 }
 
 test('独立设计骨架：六套产出互不相同且无平台标记', () => {
@@ -105,9 +107,9 @@ test('内容管线：扩词 → 站点地图 → 初稿 → 审核 → 多页生
   const pages = all('SELECT * FROM pages WHERE site_id=?', ['site_t']);
   assert.equal(pages.length, 21); // 首页 + 20 页
   const d = await pipeline.draftBatch('site_t', { limit: 20, useAi: false });
-  // 90 分信息增益/原创性门禁 + 双层相似度门禁必须真实拦截批量模板页，不得为了通过率放水
-  assert.ok(d.passed >= 8, `本地引擎初稿通过率过低: ${d.passed}/${d.attempted}`);
-  assert.ok(d.failed >= 1, '90 分门禁必须拦截重复或信息量不足的页面');
+  // 主题相关事实池扩容后产能提升，但 90 分门禁不得放水：所有通过页必须真实达到 90 分
+  assert.ok(d.passed >= 16, `本地引擎初稿通过率过低: ${d.passed}/${d.attempted}`);
+  assert.ok(d.results.filter((r) => r.status === 'review').every((r) => r.quality?.score >= 90), '通过页必须达到 90 分门禁');
   const r = pipeline.reviewPages('site_t', { action: 'publish' });
   assert.ok(r.changed >= 15);
   assert.equal(get('SELECT page_count FROM sites WHERE id=?', ['site_t']).page_count, r.changed);

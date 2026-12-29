@@ -110,6 +110,10 @@ function capture(payload = {}, meta = {}) {
     message: `${isSpam ? '拦截疑似垃圾线索' : '收到新线索'} ${site.domain}${pagePath}${data.company ? ' · ' + data.company : ''}`,
     detail: { siteId: site.id, pagePath, email: data.email, ip }
   });
+  if (!isSpam) {
+    const mailer = require('./mailer');
+    setImmediate(() => { mailer.notifyLead(row).catch(() => {}); });
+  }
   return { ok: true, lead: serializeLead(row), statusCode: 200 };
 }
 

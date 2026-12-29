@@ -96,7 +96,7 @@ const VIEWS = {
   products: { title: '产品与图片配方', sub: '通用公开页面采集 / CSV 导入 → 产品清洗与关键词部署 → 每站确定性图片变体', actions: `<button class="btn btn-primary" data-act="products-auto-map">自动映射到全部站点</button><button class="btn" data-act="refresh">刷新</button>` },
   design: { title: '设计指纹', sub: '每站独立骨架、类名前缀与 URL 形态，附带性能门禁与相似度审计', actions: `<button class="btn" data-act="refresh">刷新</button>` },
   gsc: { title: 'GSC 效果闭环', sub: '按关键词簇聚合曝光/点击/排名，自动产出优化动作', actions: `<button class="btn" data-act="refresh">刷新</button>` },
-  growth: { title: '增长闭环', sub: '10 站 GSC 接入与真实词库 · 索引覆盖率/抓取统计 · 排名追踪 · 外链建设 · 内容衰减复盘', actions: `<button class="btn" data-act="refresh">刷新</button>` },
+  growth: { title: '增长闭环', sub: '10 站 GSC 接入与真实词库 · 索引覆盖率/抓取统计 · 排名追踪 · 外链建设 · 内容衰减复盘', actions: `<button class="btn" data-act="gkp-config">Google Keyword Planner API</button><button class="btn" data-act="refresh">刷新</button>` },
   assets: { title: '真实业务资产', sub: 'private/ 独立主体、证据、产品 CSV、实拍图与词库就绪度；禁止跨站复用与伪造数据', actions: `<button class="btn" data-act="refresh">刷新</button>` },
   leads: { title: '统一线索收件箱', sub: '全站表单直连接收 · 去重与反垃圾 · 跟进状态 · CSV 导出 · 站点维度转化', actions: `<button class="btn" data-act="lead-simulate">模拟提交</button><button class="btn btn-primary" data-act="lead-export">导出 CSV</button>` },
   ai: { title: 'AI 模型路由', sub: '区分文本模型与图片模型：文本模型用于扩词/初稿/质检，图片模型用于产品图片处理；任意模型均可删除', actions: `<button class="btn btn-primary" data-act="new-ai">+ 新增模型</button>` },
@@ -602,23 +602,58 @@ async function renderAssets() {
   const o = await api('/api/assets/overview');
   const inv = o.inventory;
   const cross = o.crossSite;
+  const docCounts = {};
+  await Promise.all(o.sites.map(async (s) => {
+    try { const d = await api(`/api/sites/${encodeURIComponent(s.siteId)}/documents`); docCounts[s.siteId] = d.items.length; } catch { docCounts[s.siteId] = 0; }
+  }));
   const rows = o.sites.map((s) => {
     const checks = (s.checks || []).map((c) => `<span class="badge ${c.ok ? 'good' : 'bad'}" title="${esc(c.detail)}">${esc(c.name)}</span>`).join(' ');
     const files = ['entity', 'evidence', 'products', 'photos', 'keywords', 'backlinks']
       .map((k) => `<span class="badge ${s[k] ? 'good' : 'plain'}">${k}${k === 'photos' && s.photoCount ? `(${s.photoCount})` : ''}</span>`).join(' ');
     return `<tr><td><strong>${esc(s.domain)}</strong></td><td>${checks}</td><td>${files}</td><td>${s.passed ? badge('就绪', 'good') : badge('未就绪', 'bad')}</td>
-      <td><button class="btn btn-xs btn-primary" data-act="asset-import" data-id="${esc(s.siteId)}">从 private/ 导入</button></td></tr>`;
+      <td><button class="btn btn-xs btn-primary" data-act="asset-import" data-id="${esc(s.siteId)}">从 private/ 导入</button>
+      <button class="btn btn-xs" data-act="doc-manage" data-id="${esc(s.siteId)}">上传资料 (${docCounts[s.siteId] || 0})</button></td></tr>`;
   }).join('');
+  const risks = cross.risks || [];
   $('#content').innerHTML = `
     <div class="kpis">
       <div class="kpi ${inv.exists ? 'good' : 'bad'}"><div class="kpi-label">private/ 目录</div><div class="kpi-value">${inv.exists ? `${inv.totalFiles} 文件` : '缺失'}</div><div class="kpi-sub">${esc(inv.privateDir)}</div></div>
       <div class="kpi"><div class="kpi-label">资产齐全站点</div><div class="kpi-value">${inv.completeSites}/${o.sites.length}</div><div class="kpi-sub">主体+证据+产品+实拍图+词库</div></div>
-      <div class="kpi ${cross.passed ? 'good' : 'bad'}"><div class="kpi-label">跨站主体/证据复用</div><div class="kpi-value">${cross.violations.length}</div><div class="kpi-sub">${cross.totalEntities} 主体 · ${cross.totalEvidence} 证据</div></div>
+      <div class="kpi ${cross.passed ? 'good' : 'bad'}"><div class="kpi-label">跨站深度复用冲突</div><div class="kpi-value">${cross.criticalCount ?? cross.violations.length}</div><div class="kpi-sub">严重 ${cross.criticalCount || 0} · 风险 ${cross.warningCount || 0} · ${cross.totalDocuments || 0} 份资料 / ${cross.totalImages || 0} 张图</div></div>
     </div>
-    ${cross.violations.length ? `<div class="card"><div class="card-head"><h2>E-E-A-T 冲突明细（禁止 10 站共用同一主体/话术）</h2></div><div class="table-wrap"><table><thead><tr><th>字段</th><th>值</th><th>站点 A</th><th>站点 B</th></tr></thead><tbody>${cross.violations.map((v) => `<tr><td>${esc(v.field)}</td><td>${esc(v.value)}</td><td><code>${esc(v.siteA)}</code></td><td><code>${esc(v.siteB)}</code></td></tr>`).join('')}</tbody></table></div></div>` : ''}
-    <div class="card"><div class="card-head"><h2>每站真实资产就绪度</h2><small>门槛：实测确认词 ≥10 · 已接入 GSC · 独立主体 · 产品主数据 · 已发布证据</small></div>
+    ${risks.length ? `<div class="card"><div class="card-head"><h2>跨站 E-E-A-T 深度关联审计</h2><small>覆盖主体、证照、证据/资料正文、产品 SKU 与规格、图片 phash、设计骨架与话术 5-gram 相似度</small></div><div class="table-wrap"><table><thead><tr><th>级别</th><th>维度</th><th>字段</th><th>值</th><th>站点 A</th><th>站点 B</th></tr></thead><tbody>${risks.slice(0, 80).map((v) => `<tr><td>${badge(v.level, v.level === 'critical' ? 'bad' : 'plain')}</td><td>${esc(v.dimension)}</td><td>${esc(v.field)}</td><td>${esc(v.value)}</td><td><code>${esc(v.siteA)}</code></td><td><code>${esc(v.siteB)}</code></td></tr>`).join('')}</tbody></table></div></div>` : ''}
+    <div class="card"><div class="card-head"><h2>每站真实资产就绪度</h2><small>门槛：实测确认词 ≥10 · 已接入 GSC · 独立主体 · 产品主数据 · 已发布证据；资料可后台直接上传</small></div>
       ${rows ? `<div class="table-wrap"><table><thead><tr><th>域名</th><th>业务就绪</th><th>private/sites/&lt;domain&gt;/</th><th>结论</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<div class="empty">还没有站点</div>'}
     </div>`;
+}
+
+async function docManageForm(siteId) {
+  const d = await api(`/api/sites/${encodeURIComponent(siteId)}/documents`);
+  const site = state.sites.find((s) => s.id === siteId);
+  modal(`人工上传资料 · ${esc(site?.domain || siteId)}`, `
+    <div class="card"><div class="card-head"><h2>已上传资料（${d.items.length}）</h2></div>
+      ${d.items.length ? `<div class="table-wrap"><table><thead><tr><th>标题</th><th>类别</th><th>事实数</th><th>文件</th><th>操作</th></tr></thead><tbody>
+      ${d.items.map((x) => `<tr><td>${esc(x.title)}</td><td>${badge(x.category, 'plain')}</td><td>${x.facts}</td><td class="sub">${esc(x.file_name || '手动粘贴')}</td><td><button class="btn btn-xs" data-act="doc-delete" data-id="${esc(x.id)}" data-site="${esc(siteId)}">删除</button></td></tr>`).join('')}
+      </tbody></table></div>` : '<div class="empty">尚未上传资料；上传规格表、案例、FAQ、认证说明后，内容引擎将按主题匹配事实与段落</div>'}
+    </div>
+    <form id="docUploadForm" data-site-id="${esc(siteId)}" class="form-grid">
+      <div class="field-row">
+        <div class="field"><label>选择文件（txt / md / csv / json）</label><input type="file" id="docUploadFile" class="input" accept=".txt,.md,.csv,.json"></div>
+        <div class="field"><label>资料类别</label><select class="select" name="category">${(d.categories || []).map((c) => `<option value="${c}">${c}</option>`).join('')}</select></div>
+      </div>
+      <div class="field"><label>标题</label><input class="input" name="title" placeholder="例如：2026 产品规格与公差表"></div>
+      <div class="field"><label>资料正文（可直接粘贴或由文件自动填入）</label><textarea class="textarea" name="text" id="docUploadText" rows="9" placeholder="Tolerance: +/-0.02 mm&#10;Test Pressure: 16 MPa&#10;&#10;此处可粘贴完整技术说明、选型指南或案例段落..."></textarea></div>
+      <div class="hint">系统自动抽取「字段: 值」及含实测数值/标准号的事实，对账准入白名单并按页面主题分配，不生成任何虚构参数。</div>
+    </form>`, `<button class="btn" data-act="close-modal">关闭</button><button class="btn btn-primary" data-act="save-doc-upload">上传并入库</button>`, true);
+  const file = $('#docUploadFile');
+  if (file) file.addEventListener('change', async () => {
+    if (!file.files?.[0]) return;
+    const name = file.files[0].name;
+    $('#docUploadText').value = await file.files[0].text();
+    const titleInput = $('#docUploadForm [name="title"]');
+    if (titleInput && !titleInput.value.trim()) titleInput.value = name.replace(/\.[^.]+$/, '');
+    $('#docUploadForm [name="category"]').value = /spec|param|规格/i.test(name) ? 'spec' : /faq/i.test(name) ? 'faq' : /case|案例/i.test(name) ? 'case' : /cert|认证/i.test(name) ? 'certification' : 'general';
+  });
 }
 
 async function renderGrowth() {
@@ -640,7 +675,7 @@ async function renderGrowth() {
       <button class="btn btn-sm" data-act="growth-apply" data-site="${esc(siteId)}">诊断生成优化任务</button></div></div>
       <div class="kpis">
         <div class="kpi"><div class="kpi-label">索引覆盖率</div><div class="kpi-value">${cov.coveragePct || 0}%</div><div class="kpi-sub">${cov.indexed || 0} / ${cov.submitted || 0} 已提交</div></div>
-        <div class="kpi"><div class="kpi-label">抓取错误</div><div class="kpi-value">${cov.crawlErrors || 0}</div></div>
+        <div class="kpi ${cov.crawlErrorsError || cov.sitemapError ? 'bad' : ''}"><div class="kpi-label">抓取错误</div><div class="kpi-value">${cov.crawlErrors === null ? '不可用' : (cov.crawlErrors || 0)}</div><div class="kpi-sub">${cov.crawlErrorsError ? esc(cov.crawlErrorsError) : (cov.queryTruncated ? 'GSC 查询已截断，请缩短窗口' : '接口正常')}</div></div>
         <div class="kpi"><div class="kpi-label">已发布页面</div><div class="kpi-value">${cov.publishedPages || 0}</div></div>
         <div class="kpi"><div class="kpi-label">有效外链</div><div class="kpi-value">${ov.backlinks.byStatus.live || 0}</div><div class="kpi-sub">手动 ${ov.backlinks.byKind.manual} · 交换 ${ov.backlinks.byKind.exchange}</div></div>
         <div class="kpi ${ov.decay.total ? 'bad' : ''}"><div class="kpi-label">内容衰减页</div><div class="kpi-value">${ov.decay.total}</div></div>
@@ -721,13 +756,16 @@ async function renderLeads() {
   const f = state.leads;
   const qs = new URLSearchParams();
   for (const k of ['status', 'siteId', 'q', 'from', 'to', 'limit', 'offset']) if (f[k]) qs.set(k, f[k]);
-  const [ov, list] = await Promise.all([
+  const [ov, list, mail] = await Promise.all([
     api('/api/leads/overview?windowDays=30'),
-    api(`/api/leads?${qs.toString()}`)
+    api(`/api/leads?${qs.toString()}`),
+    api('/api/leads/mail-config')
   ]);
   const t = ov.totals;
   $('#content').innerHTML = `
-    <div class="card"><div class="card-head"><h2>公网表单接收地址</h2><small>全站静态表单直连，0 JS · 原生 POST</small></div><div class="card-body">
+    <div class="card"><div class="card-head"><h2>公网表单接收地址与邮件投递</h2><small>全站静态表单直连，0 JS · 原生 POST · 按域名投递到 sales@&lt;domain&gt;</small>
+      <button class="btn btn-sm btn-primary" data-act="mail-config">邮件投递设置</button></div><div class="card-body">
+      <div class="hint" style="margin-bottom:9px">邮件通道：<strong>${esc(mail.config.mode)}</strong> · 统一抄送：${esc(mail.config.ccEmail || '未设置')} · 每站收件箱：${mail.recipients.slice(0, 3).map((r) => `<code>${esc(r.email)}</code>`).join('、')}${mail.recipients.length > 3 ? ` 等 ${mail.recipients.length} 站` : ''}</div>
       <div class="toolbar-group" style="flex-wrap:nowrap">
         <input class="input" id="leadEndpoint" style="flex:1;min-width:260px" value="${esc(ov.endpoint)}" placeholder="https://leads.your-domain.com/api/leads/capture">
         <button class="btn btn-sm btn-primary" data-act="save-lead-endpoint">保存地址</button>
@@ -1179,11 +1217,96 @@ function growthBacklinkForm(siteId) {
 }
 
 function keywordImportForm(siteId) {
-  modal('导入真实关键词指标（CSV / JSON）', `
+  modal('导入真实关键词指标（Ahrefs / Semrush / GKP CSV）', `
     <form id="kwImportForm" data-site-id="${esc(siteId)}">
-      <p class="sub">支持 Ahrefs / Semrush / Google 关键词规划师导出的 CSV，表头：keyword,volume,difficulty,cluster,intent,page_type,region,language。没有真实数据的词请留空搜索量，系统不再伪造指标。</p>
-      <textarea id="kwImportText" class="input" rows="10" placeholder="keyword,volume,difficulty,cluster,intent,page_type,region&#10;precision cnc machining,2400,38,CNC,commercial,product,Germany"></textarea>
-    </form>`, `<button class="btn btn-primary" data-act="save-kw-import">导入并标记 verified</button>`, true);
+      <p class="sub">自动识别 Ahrefs / Semrush / Google Keyword Planner 常见表头与 <code>1,200</code> / <code>12K</code> 数值格式；缺失指标保持 0，系统不伪造搜索量。</p>
+      <div class="field-row">
+        <div class="field"><label>选择本地 CSV / JSON 文件</label><input type="file" id="kwImportFile" class="input" accept=".csv,.tsv,.txt,.json"></div>
+        <div class="field"><label>词库来源（仅日志标记）</label><select class="select" id="kwImportSource"><option value="Ahrefs">Ahrefs</option><option value="Semrush">Semrush</option><option value="Google Keyword Planner">Google Keyword Planner</option><option value="手动实测">手动实测</option></select></div>
+      </div>
+      <textarea id="kwImportText" class="input" rows="10" placeholder="Keyword,Volume,KD,Intent,Parent topic&#10;precision cnc machining,2,400,38,Commercial,CNC"></textarea>
+    </form>`, `<button class="btn" data-act="gkp-config">Google Keyword Planner API 接入</button><button class="btn btn-primary" data-act="save-kw-import">导入并标记 verified</button>`, true);
+  const file = $('#kwImportFile');
+  if (file) file.addEventListener('change', async () => {
+    if (!file.files?.[0]) return;
+    $('#kwImportText').value = await file.files[0].text();
+    toast(`已读取 ${file.files[0].name}，请确认后导入`, 'ok');
+  });
+}
+
+async function gkpConfigForm() {
+  const [status, sites] = await Promise.all([api('/api/keyword-planner/status'), state.sites.length ? Promise.resolve(state.sites) : api('/api/sites').then((r) => r.items)]);
+  modal('Google Keyword Planner API 接入', `
+    <form id="gkpForm" class="form-grid">
+      <p class="sub">需 Google Ads 开发者令牌与 OAuth Refresh Token；凭据加密保存，搜索量与竞争度直接来自真实 API。</p>
+      <div class="field-row">
+        <div class="field"><label>OAuth Client ID</label><input class="input" name="clientId" value="${esc(status.clientId)}" placeholder="已配置：${esc(status.clientId)}"></div>
+        <div class="field"><label>Customer ID（10 位）</label><input class="input" name="customerId" value="${esc(status.customerId)}" placeholder="1234567890"></div>
+      </div>
+      <div class="field-row">
+        <div class="field"><label>OAuth Client Secret</label><input class="input" type="password" name="clientSecret" autocomplete="new-password"></div>
+        <div class="field"><label>OAuth Refresh Token</label><input class="input" type="password" name="refreshToken" autocomplete="new-password"></div>
+      </div>
+      <div class="field-row">
+        <div class="field"><label>Developer Token</label><input class="input" type="password" name="developerToken" autocomplete="new-password"></div>
+        <div class="field"><label>Manager Customer ID（可选）</label><input class="input" name="loginCustomerId"></div>
+      </div>
+      <div class="field"><label>API 版本（默认 v18，可填 v20/v23/v26）</label><input class="input" name="apiVersion" value="${esc(status.apiVersion)}"></div>
+      <div class="hint">状态：${status.configured ? '已配置' : '未配置'} · 最近拉取 ${esc(status.lastSyncAt || '—')}。留空密码字段表示沿用已保存凭据。</div>
+    </form>
+    <hr>
+    <form id="gkpIdeasForm" class="form-grid">
+      <div class="field-row">
+        <div class="field"><label>种子关键词（逗号分隔，1–20 个）</label><input class="input" name="seeds" placeholder="industrial valve, ball valve manufacturer"></div>
+        <div class="field"><label>导入到站点</label><select class="select" name="siteId">${sites.map((s) => `<option value="${esc(s.id)}">${esc(s.domain)}</option>`).join('')}</select></div>
+      </div>
+      <div class="field-row">
+        <div class="field"><label>语言</label><select class="select" name="language">${['en', 'de', 'fr', 'es', 'it', 'nl', 'zh', 'ja', 'ar', 'sv'].map((l) => `<option value="${l}">${l}</option>`).join('')}</select></div>
+        <div class="field"><label>GeoTargetConstant ID（逗号分隔，如 2276 德国、2840 美国）</label><input class="input" name="geoTargetIds" placeholder="2276"></div>
+      </div>
+      <div class="field"><label>返回条数</label><input class="input" type="number" name="limit" value="100"></div>
+    </form>`, `<button class="btn" data-act="gkp-clear">清除凭据</button><button class="btn" data-act="gkp-save">保存凭据</button><button class="btn btn-primary" data-act="gkp-ideas">拉取并导入真实词库</button>`, true);
+}
+
+async function mailConfigForm() {
+  const [m, n] = await Promise.all([api('/api/leads/mail-config'), api('/api/leads/notifications?limit=20')]);
+  const c = m.config;
+  modal('询盘邮件投递设置（每站 sales@域名）', `
+    <form id="mailConfigForm" class="form-grid">
+      <p class="sub">线索先入库统一收件箱，再按所属域名投递到该站 sales 邮箱；可抄送到一个统一邮箱集中收取。支持 Webhook / Resend / SMTP，密码加密保存。</p>
+      <div class="field-row">
+        <div class="field"><label>邮件通道</label><select class="select" name="mode">${['off', 'webhook', 'resend', 'smtp'].map((v) => `<option value="${v}" ${c.mode === v ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+        <div class="field"><label>统一抄送邮箱（集中收取）</label><input class="input" name="ccEmail" value="${esc(c.ccEmail)}" placeholder="central@your-domain.com"></div>
+      </div>
+      <div class="field"><label>发件人邮箱（可选，SMTP 必填）</label><input class="input" name="from" value="${esc(c.from)}" placeholder="noreply@your-domain.com"></div>
+      <div class="field"><label>Webhook URL（对接自建邮件 API / Cloudflare Worker）</label><input class="input" name="webhookUrl" value="${esc(c.webhookUrl)}" placeholder="https://mail.your-domain.com/send-lead"></div>
+      <div class="field-row">
+        <div class="field"><label>Resend API Key</label><input class="input" type="password" name="resendApiKey" autocomplete="new-password" placeholder="${c.mode === 'resend' ? '已保存' : 're_...'}"></div>
+        <div class="field"><label>Resend 发件人</label><input class="input" name="resendFrom" placeholder="Inquiry <noreply@your-domain.com>"></div>
+      </div>
+      <div class="field-row">
+        <div class="field"><label>SMTP 主机</label><input class="input" name="smtpHost" value="${esc(c.smtpHost)}" placeholder="smtp.example.com"></div>
+        <div class="field"><label>端口</label><input class="input" type="number" name="smtpPort" value="${esc(c.smtpPort)}"></div>
+        <div class="field"><label>SSL/TLS</label><select class="select" name="smtpSecure"><option value="true" ${c.smtpSecure ? 'selected' : ''}>465 隐式 TLS</option><option value="false" ${!c.smtpSecure ? 'selected' : ''}>587 STARTTLS</option></select></div>
+      </div>
+      <div class="field-row">
+        <div class="field"><label>SMTP 账号</label><input class="input" name="smtpUser" value="${esc(c.smtpUser)}"></div>
+        <div class="field"><label>SMTP 密码</label><input class="input" type="password" name="smtpPass" autocomplete="new-password" placeholder="${c.mode === 'smtp' ? '已保存' : '••••••'}"></div>
+      </div>
+    </form>
+    <hr>
+    <div class="card"><div class="card-head"><h2>各域名收件邮箱（默认 sales@域名，可单独修改）</h2></div>
+      <div class="table-wrap"><table><thead><tr><th>域名</th><th>收件邮箱</th><th>操作</th></tr></thead><tbody>
+      ${m.recipients.map((r) => `<tr><td class="domain">${esc(r.domain)}</td><td><input class="input input-sm" id="leadMail_${esc(r.siteId)}" value="${esc(r.email)}"></td><td>
+        <button class="btn btn-xs" data-act="mail-save-site" data-site="${esc(r.siteId)}">保存</button>
+        <button class="btn btn-xs btn-primary" data-act="mail-test" data-site="${esc(r.siteId)}">测试投递</button></td></tr>`).join('')}
+      </tbody></table></div>
+    </div>
+    <div class="card"><div class="card-head"><h2>最近投递记录</h2></div>
+      ${n.items.length ? `<div class="table-wrap"><table><thead><tr><th>时间</th><th>域名</th><th>收件人</th><th>抄送</th><th>通道</th><th>结果</th></tr></thead><tbody>
+      ${n.items.map((x) => `<tr><td class="sub">${fmt(x.sent_at)}</td><td>${esc(x.domain || '—')}</td><td class="mono">${esc(x.to_email)}</td><td class="mono sub">${esc(x.cc_email || '—')}</td><td>${badge(x.mode, 'plain')}</td><td>${badge(x.status, x.status === 'sent' ? 'good' : x.status === 'failed' ? 'bad' : 'plain')}${x.error ? `<div class="sub">${esc(x.error)}</div>` : ''}</td></tr>`).join('')}
+      </tbody></table></div>` : '<div class="empty">暂无投递记录</div>'}
+    </div>`, `<button class="btn" data-act="close-modal">关闭</button><button class="btn btn-primary" data-act="save-mail-config">保存邮件通道</button>`, true);
 }
 
 function leadSimulateForm() {
@@ -1501,6 +1624,26 @@ async function runAction(btn) {
       return;
     }
     if (act === 'lead-simulate') return leadSimulateForm();
+    if (act === 'mail-config') return mailConfigForm();
+    if (act === 'save-mail-config') {
+      const f = Object.fromEntries(new FormData($('#mailConfigForm')).entries());
+      const body = {
+        mode: f.mode, from: f.from, ccEmail: f.ccEmail, webhookUrl: f.webhookUrl,
+        resend: { apiKey: f.resendApiKey, from: f.resendFrom },
+        smtp: { host: f.smtpHost, port: Number(f.smtpPort) || 465, secure: f.smtpSecure === 'true', user: f.smtpUser, pass: f.smtpPass }
+      };
+      try { await api('/api/leads/mail-config', { method: 'POST', body }); toast('邮件通道已保存', 'ok'); return mailConfigForm(); }
+      catch (e) { return toast(e.error || '保存失败', 'err'); }
+    }
+    if (act === 'mail-save-site') {
+      const mail = $('#leadMail_' + id)?.value.trim();
+      try { await api(`/api/sites/${encodeURIComponent(btn.dataset.site)}`, { method: 'PATCH', body: { leadEmail: mail } }); toast('站点收件邮箱已更新', 'ok'); return mailConfigForm(); }
+      catch (e) { return toast(e.error || '保存失败', 'err'); }
+    }
+    if (act === 'mail-test') {
+      try { const r = await api('/api/leads/mail-test', { method: 'POST', body: { siteId: btn.dataset.site } }); toast(`测试邮件已投递至 ${r.to}${r.cc ? `（抄送 ${r.cc}）` : ''}`, 'ok'); return mailConfigForm(); }
+      catch (e) { return toast(e.error || '测试失败', 'err'); }
+    }
     if (act === 'save-lead-simulate') {
       const f = Object.fromEntries(new FormData($('#leadSimForm')));
       const r = await api('/api/leads/capture', { method: 'POST', body: f });
@@ -1546,11 +1689,59 @@ async function runAction(btn) {
     if (act === 'save-kw-import') {
       const siteId = $('#kwImportForm').dataset.siteId;
       const text = $('#kwImportText').value.trim();
-      if (!text) return toast('请粘贴 CSV 或 JSON 关键词数据', 'err');
-      const r = await api(`/api/sites/${siteId}/keywords/import`, { method: 'POST', body: { csv: text } });
+      const source = $('#kwImportSource')?.value || '';
+      if (!text) return toast('请上传或粘贴 CSV / JSON 关键词数据', 'err');
+      const r = await api(`/api/sites/${siteId}/keywords/import`, { method: 'POST', body: { csv: text, source } });
       closeModal();
       toast(`已导入真实词库：新增 ${r.inserted}，更新 ${r.updated}（真实指标覆盖 ${Math.round(r.stats.verifiedCoverage * 100)}%）`, 'ok');
       return renderContent();
+    }
+    if (act === 'doc-manage') return docManageForm(id);
+    if (act === 'save-doc-upload') {
+      const form = $('#docUploadForm');
+      const siteId = form.dataset.siteId;
+      const f = Object.fromEntries(new FormData(form).entries());
+      const file = $('#docUploadFile')?.files?.[0];
+      try {
+        const r = await api(`/api/sites/${encodeURIComponent(siteId)}/documents`, {
+          method: 'POST', body: { ...f, fileName: file?.name || '', mime: file?.type || 'text/plain' }
+        });
+        const n = (JSON.parse(r.facts_json || '[]') || []).length;
+        toast(`资料已入库，抽取 ${n} 条可核验事实`, 'ok');
+        return docManageForm(siteId);
+      } catch (e) { return toast(e.error || '上传失败', 'err'); }
+    }
+    if (act === 'doc-delete') {
+      try {
+        await api(`/api/sites/${encodeURIComponent(btn.dataset.site)}/documents/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        toast('资料已删除', 'ok'); return docManageForm(btn.dataset.site);
+      } catch (e) { return toast(e.error || '删除失败', 'err'); }
+    }
+    if (act === 'gkp-config') return gkpConfigForm();
+    if (act === 'gkp-save') {
+      const f = Object.fromEntries(new FormData($('#gkpForm')).entries());
+      const clean = Object.fromEntries(Object.entries(f).filter(([, v]) => String(v || '').trim() !== ''));
+      try { await api('/api/keyword-planner/credentials', { method: 'POST', body: clean }); toast('Google Keyword Planner 凭据已加密保存', 'ok'); return gkpConfigForm(); }
+      catch (e) { return toast(e.error || '保存失败', 'err'); }
+    }
+    if (act === 'gkp-clear') {
+      await api('/api/keyword-planner/credentials', { method: 'DELETE' });
+      toast('已清除 GKP 凭据', 'ok'); return gkpConfigForm();
+    }
+    if (act === 'gkp-ideas') {
+      const f = Object.fromEntries(new FormData($('#gkpIdeasForm')).entries());
+      const body = {
+        seeds: String(f.seeds || '').split(/[,，]/).map((x) => x.trim()).filter(Boolean),
+        siteId: f.siteId, language: f.language,
+        geoTargetIds: String(f.geoTargetIds || '').split(/[,，]/).map((x) => x.trim()).filter(Boolean),
+        limit: Number(f.limit) || 100
+      };
+      try {
+        const r = await api('/api/keyword-planner/ideas', { method: 'POST', body });
+        closeModal();
+        toast(`GKP 拉取 ${r.rows.length} 条真实词，导入新增 ${r.imported?.inserted || 0} / 更新 ${r.imported?.updated || 0}`, 'ok');
+        return renderContent();
+      } catch (e) { return toast(e.error || '拉取失败', 'err'); }
     }
     if (act === 'map-build') {
       const r = await api(`/api/sites/${id}/pages/build`, { method: 'POST', body: { maxPages: 1200 } });

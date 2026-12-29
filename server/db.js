@@ -450,6 +450,34 @@ CREATE TABLE IF NOT EXISTS rank_tracking (
   checked_at TEXT NOT NULL,
   UNIQUE(site_id, keyword)
 );
+
+CREATE TABLE IF NOT EXISTS site_documents (
+  id TEXT PRIMARY KEY,
+  site_id TEXT NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  category TEXT NOT NULL DEFAULT 'general',
+  file_name TEXT NOT NULL DEFAULT '',
+  mime TEXT NOT NULL DEFAULT 'text/plain',
+  content_text TEXT NOT NULL DEFAULT '',
+  facts_json TEXT NOT NULL DEFAULT '[]',
+  status TEXT NOT NULL DEFAULT 'published' CHECK(status IN ('draft','published')),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_site_documents_site ON site_documents(site_id, category, status);
+
+CREATE TABLE IF NOT EXISTS lead_notifications (
+  id TEXT PRIMARY KEY,
+  lead_id TEXT NOT NULL,
+  site_id TEXT NOT NULL,
+  to_email TEXT NOT NULL,
+  cc_email TEXT NOT NULL DEFAULT '',
+  mode TEXT NOT NULL DEFAULT 'off',
+  status TEXT NOT NULL CHECK(status IN ('sent','failed','skipped')),
+  error TEXT NOT NULL DEFAULT '',
+  sent_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_lead_notifications_lead ON lead_notifications(lead_id);
 `);
 
 // 去重索引只约束「活跃任务」，允许同一站点历史完成后再次部署
@@ -463,6 +491,7 @@ function ensureColumn(table, column, definition) {
   if (!cols.includes(column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
 }
 ensureColumn('keyword_clusters', 'page_type', "TEXT NOT NULL DEFAULT 'cluster'");
+ensureColumn('sites', 'lead_email', "TEXT NOT NULL DEFAULT ''");
 ensureColumn('sites', 'onboarding_status', "TEXT NOT NULL DEFAULT 'registered'");
 ensureColumn('sites', 'page_count', 'INTEGER NOT NULL DEFAULT 0');
 ensureColumn('sites', 'ns_records_json', "TEXT NOT NULL DEFAULT '[]'");
