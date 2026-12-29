@@ -10,11 +10,12 @@ const { simHash, hamming, structureHash, compareHtml, checkPage, storeFingerprin
 const { generateSiteFiles, auditFiles } = require('../server/site-generator');
 const pipeline = require('../server/content-pipeline');
 const evidence = require('../server/evidence');
+const products = require('../server/products');
 const gsc = require('../server/gsc');
 const ai = require('../server/ai');
 
 function cleanDb() {
-  for (const t of ['fingerprints', 'gsc_metrics', 'leads', 'design_profiles', 'pages', 'keyword_clusters', 'tasks', 'deployments', 'sites', 'accounts', 'logs', 'site_entities', 'evidence_items']) run(`DELETE FROM ${t}`);
+  for (const t of ['fingerprints', 'gsc_metrics', 'leads', 'design_profiles', 'pages', 'keyword_clusters', 'tasks', 'deployments', 'sites', 'accounts', 'logs', 'site_entities', 'evidence_items', 'products', 'product_site_map', 'product_sources', 'product_images']) run(`DELETE FROM ${t}`);
   run("DELETE FROM settings WHERE key LIKE 'ai_%'");
   const stamp = new Date().toISOString();
   run("INSERT INTO accounts (id, name, mode, status, site_quota, page_quota, created_at, updated_at) VALUES ('acc_t','Test','demo','active',20,50000,?,?)", [stamp, stamp]);
@@ -32,6 +33,24 @@ function cleanDb() {
       { label: 'Inspection Standard', value: 'ISO 9001:2015' }, { label: 'Sampling', value: 'AQL 1.0' },
       { label: 'Traceability', value: 'batch-level QC record' }, { label: 'Lead Time', value: '18 days' }
     ] });
+  const p1 = products.upsertProduct({ sku: 'TB-CNC-100', title: 'Precision CNC Machined Housing',
+    specs: { Tolerance: '+/-0.02 mm', Material: '6061-T6', Pressure: '16 MPa', Surface: 'Ra 1.6 um', Diameter: '120 mm' },
+    moq: '50 pcs', lead_time: '18 days', certifications: ['ISO 9001:2015'], applications: ['aerospace', 'medical device'] }, 'src_b2');
+  const p2 = products.upsertProduct({ sku: 'TB-CNC-200', title: 'Stainless Steel Valve Body',
+    specs: { Tolerance: '+/-0.01 mm', Material: '316L', Pressure: '25 MPa', Weight: '4.2 kg', Diameter: '85 mm' },
+    moq: '100 pcs', lead_time: '21 days', certifications: ['ISO 9001:2015'], applications: ['food processing', 'construction'] }, 'src_b2');
+  const seeded = [p1, p2].filter(Boolean);
+  for (let i = 3; i <= 10; i++) {
+    const p = products.upsertProduct({
+      sku: `TB-CNC-${i}00`, title: `Precision CNC Component Series ${i}`,
+      specs: { Tolerance: `+/-0.0${i} mm`, Material: ['6061-T6', '316L', '4140', 'Ti-6Al-4V'][i % 4],
+        Pressure: `${10 + i} MPa`, Diameter: `${60 + i * 7} mm`, Finish: `Ra ${i / 10} um` },
+      moq: `${i * 25} pcs`, lead_time: `${14 + i} days`, certifications: ['ISO 9001:2015'],
+      applications: ['aerospace', 'medical device', 'robotics', 'renewable energy']
+    }, 'src_b2');
+    if (p) seeded.push(p);
+  }
+  for (const p of seeded) products.mapProduct(p.id, 'site_t');
 }
 
 test('独立设计骨架：六套产出互不相同且无平台标记', () => {
@@ -86,7 +105,9 @@ test('内容管线：扩词 → 站点地图 → 初稿 → 审核 → 多页生
   const pages = all('SELECT * FROM pages WHERE site_id=?', ['site_t']);
   assert.equal(pages.length, 21); // 首页 + 20 页
   const d = await pipeline.draftBatch('site_t', { limit: 20, useAi: false });
-  assert.ok(d.passed >= 15, `本地引擎初稿通过率过低: ${d.passed}/${d.attempted}`);
+  // 90 分信息增益/原创性门禁 + 双层相似度门禁必须真实拦截批量模板页，不得为了通过率放水
+  assert.ok(d.passed >= 8, `本地引擎初稿通过率过低: ${d.passed}/${d.attempted}`);
+  assert.ok(d.failed >= 1, '90 分门禁必须拦截重复或信息量不足的页面');
   const r = pipeline.reviewPages('site_t', { action: 'publish' });
   assert.ok(r.changed >= 15);
   assert.equal(get('SELECT page_count FROM sites WHERE id=?', ['site_t']).page_count, r.changed);

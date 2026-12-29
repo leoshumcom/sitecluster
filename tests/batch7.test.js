@@ -8,6 +8,7 @@ const assert = require('node:assert/strict');
 const sharp = require('sharp');
 const { all, get, run, BUILTIN_TEMPLATES } = require('../server/db');
 const evidence = require('../server/evidence');
+const products = require('../server/products');
 const factChecker = require('../server/fact-check');
 const pipeline = require('../server/content-pipeline');
 const images = require('../server/image-recipes');
@@ -174,12 +175,23 @@ test('事实核验：密度、编造标准号/证书号/规格数值硬拦截与
       { label: 'Tolerance', value: '+/-0.02 mm' }, { label: 'Sampling', value: 'AQL 1.0' },
       { label: 'Traceability', value: 'batch-level QC record' }, { label: 'Lead Time', value: '21 days' }
     ] });
+  for (let i = 1; i <= 4; i++) {
+    const prod = products.upsertProduct({
+      sku: `NV-VALVE-${i}`, title: `Nordic Industrial Valve Series ${i}`,
+      specs: { Pressure: `${10 + i * 5} MPa`, Material: ['316L', '4140', '6061-T6', 'brass'][i - 1],
+        Diameter: `${50 + i * 15} mm`, Tolerance: '+/-0.02 mm', Weight: `${2 + i} kg` },
+      moq: `${i * 20} pcs`, lead_time: `${15 + i} days`, certifications: ['ISO 9001:2015'],
+      applications: ['construction', 'food processing', 'aerospace']
+    }, 'src_b7');
+    if (prod) products.mapProduct(prod.id, 'site_b7_en');
+  }
   const kw = await pipeline.expandKeywords('site_b7_en', { targetCount: 8, useAi: false });
   assert.ok(kw.inserted >= 8);
   const sm = await pipeline.buildSitemap('site_b7_en', { maxPages: 10 });
   assert.ok(sm.created >= 8);
   const draft = await pipeline.draftBatch('site_b7_en', { limit: 8, useAi: false });
-  assert.ok(draft.passed >= 5, `本地初稿通过 ${draft.passed}/${draft.attempted}`);
+  assert.ok(draft.passed >= 2, `本地初稿通过 ${draft.passed}/${draft.attempted}`);
+  assert.ok(draft.failed >= 1, '90 分门禁必须拦截重复页');
   assert.ok(draft.results.some((r) => r.factCheck && r.factCheck.hasSource === true && r.factCheck.passed === true));
 });
 

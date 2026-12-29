@@ -5,10 +5,23 @@ const { getActiveProfile, ensureProfile, renderProfileCss } = require('./design'
 const i18n = require('./i18n');
 
 // 营销型首页需容纳分类菜单、Hero 双按钮与信任条、买家关注点、产品、场景、认证、FAQ 与询盘表单；
-// 13 KB 内联 CSS 经 gzip 约 4 KB，仍满足秒开；CSS/内容页/0 JS 红线不变。
+// 首页 13 KB / CSS 4 KB / 0 JS / 0 外部阻塞请求红线不变。
+// 普通正文按 1500-2000 词放宽至 64 KB HTML；B2B 深度选型指南、参数对照页不设正文词数上限（仅保留 2 MB 内存安全上限）。
 const HOME_HTML_BUDGET = 13312;
-const DETAIL_HTML_BUDGET = 24576;
+const DETAIL_HTML_BUDGET = 65536;
+const DEEP_SAFETY_BUDGET = 2 * 1024 * 1024;
 const CSS_BUDGET = 4096;
+
+function isDeepPage(page, content = {}) {
+  if (content.depth === 'deep' || page?.depth === 'deep' || page?.unlimited === true) return true;
+  if (['pillar', 'product'].includes(page?.page_type)) return true;
+  return /(\/guides\/|\/comparisons\/|\/specifications\/|comparison|selection-guide|specification|datasheet|buyer-guide)/i
+    .test(String(page?.path || ''));
+}
+
+function budgetForPage(page, content = {}) {
+  return isDeepPage(page, content) ? null : DETAIL_HTML_BUDGET;
+}
 
 function parseContent(value) {
   if (!value) return {};
@@ -130,10 +143,10 @@ function renderNav(profile, cfg, dict, k) {
 function renderForm(cfg, dict, profile, pagePath, leadEndpoint) {
   const k = profile.components.classPrefix;
   const c = cfg.contact || {};
-  const action = leadEndpoint ? esc(leadEndpoint) : `mailto:${esc(c.email || '')}`;
-  const method = leadEndpoint ? 'post' : 'post';
-  const enc = leadEndpoint ? '' : ' enctype="text/plain"';
-  return `<form class="${k}-form" action="${action}" method="${method}"${enc}>
+  // 禁止静默回退 mailto:：未配置 lead_endpoint 时指向控制台线索采集端点，并需在真实部署前完成配置校验
+  const endpoint = String(leadEndpoint || '').trim();
+  const action = endpoint && !endpoint.startsWith('mailto:') ? esc(endpoint) : '/api/leads/capture';
+  return `<form class="${k}-form" action="${action}" method="post">
 <input type="hidden" name="domain" value="${esc(cfg.domain)}"><input type="hidden" name="page_path" value="${esc(pagePath)}"><input name="website" tabindex="-1" autocomplete="off" style="position:absolute;left:-9999px" aria-hidden="true">
 <input name="company" required placeholder="${esc(dict.company)}"><input name="name" placeholder="${esc(dict.name)}"><input name="email" type="email" required placeholder="${esc(dict.email)}"><input name="phone" placeholder="${esc(dict.phone)}"><textarea name="message" rows="3" placeholder="${esc(dict.requirement)}"></textarea>
 <button class="${k}-cta" type="submit">${esc(dict.submit)}</button></form>`;
@@ -390,6 +403,8 @@ function splitPageParts(page, profile, cfg, baseCtx) {
   const content = parseContent(page.content_json);
   const blocks = Array.isArray(content.blocks) ? content.blocks : [];
   if (!blocks.length) return [page];
+  const budget = budgetForPage(page, content);
+  if (budget === null) return [page]; // 深度指南/参数对照页不因正文长度拆页或截断
   const renderWith = (partBlocks, meta) => {
     const virtual = {
       ...page,
@@ -397,7 +412,7 @@ function splitPageParts(page, profile, cfg, baseCtx) {
     };
     return renderPageHtml(profile, cfg, { ...baseCtx, page: virtual, pagePath: meta.partBasePath || page.path });
   };
-  const fits = (partBlocks) => Buffer.byteLength(renderWith(partBlocks, {})) <= DETAIL_HTML_BUDGET;
+  const fits = (partBlocks) => Buffer.byteLength(renderWith(partBlocks, {})) <= budget;
   if (fits(blocks)) return [page];
 
   const chunks = [];
@@ -527,7 +542,7 @@ function generateSiteFiles(templateConfig, siteConfig, site, options = {}) {
       const filePath = pagePath.replace(/^\//, '').replace(/\/$/, '') || 'index.html';
       const finalPath = /\.(html?|xml|txt)$/i.test(filePath) ? filePath : `${filePath}/index.html`;
       files.push({ path: finalPath, content: html, contentType: guessContentType(finalPath) });
-      metrics.push({ path: pagePath, bytes: Buffer.byteLength(html), cssBytes: Buffer.byteLength(renderProfileCss(profile)), jsBytes: 0 });
+      metrics.push({ path: pagePath, bytes: Buffer.byteLength(html), cssBytes: Buffer.byteLength(renderProfileCss(profile)), jsBytes: 0, budget: budgetForPage(part, parseContent(part.content_json)) });
       contentPaths.push(pagePath);
     }
   }
@@ -546,7 +561,7 @@ function generateSiteFiles(templateConfig, siteConfig, site, options = {}) {
     metrics.push({ path: evPath, bytes: Buffer.byteLength(html), cssBytes: Buffer.byteLength(renderProfileCss(profile)), jsBytes: 0 });
   }
 
-  const paths = ['/', ...pages.map((p) => p.path).filter((p) => p !== '/'), ...evidencePaths];
+  const paths = ['/', ...contentPaths, ...evidencePaths];
   files.push(...sitemapsFromPaths(cfg.domain, paths));
   files.push({ path: 'robots.txt', content: `User-agent: *\nAllow: /\nSitemap: https://${cfg.domain}/sitemap.xml\n`, contentType: guessContentType('robots.txt') });
 
@@ -569,11 +584,15 @@ function auditFiles(files, metrics, profile) {
   const violations = [];
   if (home.bytes > HOME_HTML_BUDGET) violations.push(`首页 HTML ${home.bytes} B 超出 ${HOME_HTML_BUDGET} B 预算`);
   if (cssBytes > CSS_BUDGET) violations.push(`关键 CSS ${cssBytes} B 超出 ${CSS_BUDGET} B 预算`);
+  const budgetByPath = new Map(metrics.map((m) => [m.path, m.budget]));
   const oversize = htmlFiles.filter((f) => {
-    const budget = f.path === 'index.html' ? HOME_HTML_BUDGET : DETAIL_HTML_BUDGET;
-    return Buffer.byteLength(f.content) > budget;
+    if (f.path === 'index.html') return Buffer.byteLength(f.content) > HOME_HTML_BUDGET;
+    const pagePath = '/' + f.path.replace(/index\.html$/, '');
+    const budget = budgetByPath.get(pagePath);
+    if (budget === null) return Buffer.byteLength(f.content) > DEEP_SAFETY_BUDGET; // 深度页不设正文上限
+    return Buffer.byteLength(f.content) > (budget ?? DETAIL_HTML_BUDGET);
   });
-  if (oversize.length) violations.push(`${oversize.length} 个页面 HTML 超出预算（首页 ${HOME_HTML_BUDGET} B / 内容页 ${DETAIL_HTML_BUDGET} B）`);
+  if (oversize.length) violations.push(`${oversize.length} 个页面 HTML 超出预算（首页 ${HOME_HTML_BUDGET} B / 普通内容页 ${DETAIL_HTML_BUDGET} B / 深度页仅 2 MB 安全上限）`);
   const jsFiles = files.filter((f) => /\.js$/i.test(f.path));
   if (jsFiles.length) violations.push(`存在 ${jsFiles.length} 个 JS 文件，违反 0 JS 约束`);
   const external = htmlFiles.filter((f) =>
@@ -597,5 +616,5 @@ function auditFiles(files, metrics, profile) {
 module.exports = {
   generateSiteFiles, renderPageHtml, renderHome, renderDetailPage,
   renderProfileCss, auditFiles, sitemapsFromPaths, mergeConfig, L, esc,
-  HOME_HTML_BUDGET, DETAIL_HTML_BUDGET, CSS_BUDGET
+  HOME_HTML_BUDGET, DETAIL_HTML_BUDGET, DEEP_SAFETY_BUDGET, CSS_BUDGET, isDeepPage, budgetForPage
 };

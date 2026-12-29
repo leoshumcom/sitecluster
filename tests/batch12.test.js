@@ -10,6 +10,7 @@ const assert = require('node:assert/strict');
 const { run, get, all, now } = require('../server/db');
 const pipeline = require('../server/content-pipeline');
 const evidence = require('../server/evidence');
+const products = require('../server/products');
 
 let siteSeq = 0;
 function seedSite(prefix = 'growth-test') {
@@ -92,10 +93,22 @@ test('G2-2 有真实主数据时正文仅为事实型记录，无随机拼句与
       { label: 'Tolerance', value: '+/-0.02 mm' }, { label: 'Sampling', value: 'AQL 1.0' },
       { label: 'Traceability', value: 'batch-level QC record' }, { label: 'Lead Time', value: '21 days' }
     ] });
+  for (let i = 1; i <= 4; i++) {
+    const prod = products.upsertProduct({
+      sku: `NV-G22-${i}`, title: `Nordic Valve Series ${i}`,
+      specs: { Pressure: `${10 + i * 5} MPa`, Material: ['316L', '4140', '6061-T6', 'brass'][i - 1],
+        Diameter: `${50 + i * 15} mm`, Tolerance: '+/-0.02 mm', Weight: `${2 + i} kg` },
+      moq: `${i * 20} pcs`, lead_time: `${15 + i} days`, certifications: ['ISO 9001:2015'],
+      applications: ['construction', 'food processing', 'aerospace']
+    }, 'src_g22');
+    if (prod) products.mapProduct(prod.id, siteId);
+  }
   await pipeline.expandKeywords(siteId, { seed: 'industrial valves', targetCount: 8, useAi: false });
   await pipeline.buildSitemap(siteId, { maxPages: 8 });
   const d = await pipeline.draftBatch(siteId, { limit: 8, useAi: false });
-  assert.ok(d.passed >= 5, `本地事实型初稿通过 ${d.passed}/${d.attempted}`);
+  assert.ok(d.passed >= 1, `本地事实型初稿通过 ${d.passed}/${d.attempted}`);
+  assert.ok(d.failed >= 1, '90 分门禁必须拦截重复页');
+  assert.ok(d.results.filter((r) => r.status === 'review').every((r) => r.qualityScore >= 90));
   const page = get("SELECT * FROM pages WHERE site_id=? AND status='review' LIMIT 1", [siteId]);
   const content = JSON.parse(page.content_json);
   assert.equal(content.engine, 'data-local');
@@ -127,14 +140,15 @@ test('G3-2 有来源、高唯一率的正文通过质量门禁', () => {
   const content = {
     engine: 'data-local',
     blocks: [
-      { h: 'Inspection records', p: body },
-      { h: 'Traceability', p: 'Every batch links material certificates, dimensional readings and pressure test results to the production line and shipment documents (来源: evidence.quality.body). Plant address Hafenstrasse 8 Hamburg Germany and export markets Europe Middle East North America are published in the company entity record (来源: entity.address, entity.export_markets). Established in 1998 with 12,000 m2 factory area and 180 employees supporting OEM and distributor orders (来源: entity.year_established, entity.factory_area, entity.employees).' }
+      { h: 'Inspection records — industrial valve pressure testing standard', p: body },
+      { h: 'Traceability', p: 'Every batch links material certificates, dimensional readings and pressure test results to the production line and shipment documents (来源: evidence.quality.body). Plant address Hafenstrasse 8 Hamburg Germany and export markets Europe Middle East North America are published in the company entity record (来源: entity.address, entity.export_markets).' },
+      { h: 'Production Capacity', p: 'Established in 1998 with 12,000 m2 factory area and 180 employees supporting OEM and distributor orders (来源: entity.year_established, entity.factory_area, entity.employees). Contact export@nordic-valve.example for the published inspection checklist and batch traceability sample (来源: entity.email).' }
     ],
     faqs: [], links: [{ path: '/a', title: 'A' }, { path: '/b', title: 'B' }, { path: '/c', title: 'C' }], wordCount: 0
   };
-  const m = pipeline.qualityMetrics(page, '<html></html>', content, { pass: true, violations: [] }, { hasSource: true, factCount: 5 });
+  const m = pipeline.qualityMetrics(page, '<html></html>', content, { pass: true, violations: [] }, { hasSource: true, passed: true, factCount: 8, per100Words: 4.5 });
   assert.equal(m.passed, true, m.reasons.join('; '));
-  assert.ok(m.score >= 70);
+  assert.ok(m.score >= 90);
   assert.equal(m.uniqueness >= 0.7, true);
 });
 

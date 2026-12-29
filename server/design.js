@@ -9,7 +9,7 @@ const SKELETONS = {
     name: 'Editorial Journal',
     nav: 'top', hero: 'lede', order: ['hero', 'stats', 'concerns', 'products', 'useCases', 'proof', 'faq', 'about', 'contact'],
     grid: 'max-width:1140px;margin:0 auto', columns: 'repeat(3,1fr)', gap: '24px',
-    radius: '2px', shadow: 'none', sectionBg: '#faf9f6', header: 'static', urlStyle: 'flat',
+    radius: '2px', shadow: 'none', sectionBg: '#faf9f6', header: 'static', urlStyle: 'nested',
     schema: 'Organization', heading: 'serif', accentRule: 'underline'
   },
   industrial: {
@@ -23,14 +23,14 @@ const SKELETONS = {
     name: 'Catalog Directory',
     nav: 'sidebar', hero: 'compact', order: ['hero', 'concerns', 'products', 'useCases', 'stats', 'proof', 'faq', 'about', 'contact'],
     grid: 'width:min(1320px,96%);margin:0 auto', columns: 'repeat(2,1fr)', gap: '18px',
-    radius: '6px', shadow: '0 1px 2px rgba(0,0,0,.06)', sectionBg: '#ffffff', header: 'sidebar', urlStyle: 'html',
+    radius: '6px', shadow: '0 1px 2px rgba(0,0,0,.06)', sectionBg: '#ffffff', header: 'sidebar', urlStyle: 'nested',
     schema: 'Store', heading: 'sans', accentRule: 'pill'
   },
   minimal: {
     name: 'Minimal Monograph',
     nav: 'centered', hero: 'centered', order: ['hero', 'about', 'concerns', 'products', 'useCases', 'proof', 'faq', 'contact', 'stats'],
     grid: 'max-width:780px;margin:0 auto', columns: '1fr', gap: '36px',
-    radius: '0px', shadow: 'none', sectionBg: '#ffffff', header: 'static', urlStyle: 'flat',
+    radius: '0px', shadow: 'none', sectionBg: '#ffffff', header: 'static', urlStyle: 'nested',
     schema: 'Organization', heading: 'serif', accentRule: 'dot'
   },
   split: {
@@ -44,7 +44,7 @@ const SKELETONS = {
     name: 'Magazine Index',
     nav: 'masthead', hero: 'banner', order: ['hero', 'products', 'useCases', 'concerns', 'stats', 'proof', 'faq', 'about', 'contact'],
     grid: 'max-width:1280px;margin:0 auto', columns: 'repeat(3,1fr)', gap: '20px',
-    radius: '10px', shadow: '0 8px 24px -20px rgba(0,0,0,.25)', sectionBg: '#fffdf8', header: 'masthead', urlStyle: 'flat',
+    radius: '10px', shadow: '0 8px 24px -20px rgba(0,0,0,.25)', sectionBg: '#fffdf8', header: 'masthead', urlStyle: 'nested',
     schema: 'Article', heading: 'display', accentRule: 'bar'
   }
 };

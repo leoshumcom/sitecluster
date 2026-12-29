@@ -296,6 +296,12 @@ async function handleApi(req, res, url, preloadedBody) {
   }
   if (seg[0] === 'sites' && seg[2] === 'deploy' && method === 'POST') {
     try {
+      const targetSite = get('SELECT account_id FROM sites WHERE id=?', [seg[1]]);
+      const targetAcc = targetSite ? get('SELECT mode FROM accounts WHERE id=?', [targetSite.account_id]) : null;
+      const leadEp = String(getSetting('lead_endpoint', '') || '').trim();
+      if (targetAcc?.mode === 'live' && (!leadEp || leadEp.startsWith('mailto:'))) {
+        return fail(res, 400, '真实账户部署前必须在系统设置中配置 lead_endpoint（控制台 /api/leads/capture 的完整 URL），禁止表单回退 mailto 导致询盘流失');
+      }
       const r = enqueueDeploy(seg[1], { trigger: 'manual', full: Boolean(body.full) });
       return json(res, { ok: true, queued: true, taskId: r.task.id, deduped: r.deduped, full: Boolean(body.full) }, 202);
     } catch (err) { return fail(res, 400, err.message); }
