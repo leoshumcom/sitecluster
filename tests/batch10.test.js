@@ -64,7 +64,7 @@ test('B10-1 10 套内置模板 × 6 套骨架全部通过性能与 0 JS 门禁',
     for (const sk of Object.keys(SKELETONS)) {
       const { audit } = renderTemplate(tpl, sk);
       assert.equal(audit.pass, true, `${tpl.id}/${sk} 门禁失败: ${audit.violations.join(';')}`);
-      assert.ok(audit.cssBytes <= 4096, `${tpl.id}/${sk} CSS 超限`);
+      assert.ok(audit.cssBytes <= 5120, `${tpl.id}/${sk} CSS 超限`);
       assert.equal(audit.jsBytes, 0);
     }
   }

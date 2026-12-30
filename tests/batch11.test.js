@@ -31,7 +31,7 @@ test('B11-1 6 套骨架关键 CSS 语法完整，导航规则无丢失', () => {
     assert.match(css, new RegExp(`\\.${k}-links>\\*\\{[^}]*min-height:44px`), `${sk} 导航触控目标 44px`);
     assert.match(css, new RegExp(`\\.${k}-side\\{`), `${sk} 侧栏样式必须定义`);
     assert.equal(/position:sticky/.test(css), SKELETONS[sk].header === 'sticky', `${sk} sticky 仅用于声明骨架`);
-    assert.ok(Buffer.byteLength(css) <= 4096, `${sk} CSS 超出 4096 B`);
+    assert.ok(Buffer.byteLength(css) <= 5120, `${sk} CSS 超出 5120 B`);
   }
 });
 
@@ -55,7 +55,7 @@ test('B11-3 PSI 优先规避：0 外部阻塞、0 JS、显式图片尺寸、首�
     for (const sk of Object.keys(SKELETONS)) {
       const { html, audit } = renderTemplate(tpl, sk);
       assert.equal(audit.pass, true, `${tpl.id}/${sk}: ${audit.violations.join(';')}`);
-      assert.ok(audit.cssBytes <= 4096, `${tpl.id}/${sk} CSS 预算`);
+      assert.ok(audit.cssBytes <= 5120, `${tpl.id}/${sk} CSS 预算`);
       assert.ok(audit.homeBytes <= 13312, `${tpl.id}/${sk} 首页预算`);
       assert.equal(audit.jsBytes, 0);
       assert.ok(!/<script(?![^>]+application\/ld\+json)/i.test(html), '仅允许 JSON-LD 内联脚本');

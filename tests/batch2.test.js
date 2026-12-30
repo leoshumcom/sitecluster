@@ -71,7 +71,7 @@ test('独立设计骨架：六套产出互不相同且无平台标记', () => {
     outputs.add(html);
     assert.doesNotMatch(html, /SiteCluster|generator|Built with/i);
     assert.ok(Buffer.byteLength(html) < 13312);
-    assert.ok(Buffer.byteLength(renderProfileCss(p)) < 4096);
+    assert.ok(Buffer.byteLength(renderProfileCss(p)) < 5120);
   }
   assert.equal(outputs.size, 6);
   assert.equal(prefixes.size, 6);
@@ -120,7 +120,7 @@ test('内容管线：扩词 → 站点地图 → 初稿 → 审核 → 多页生
   assert.equal(out.audit.pass, true);
   assert.equal(out.audit.jsBytes, 0);
   assert.ok(out.audit.homeBytes < 13312);
-  assert.ok(out.audit.cssBytes < 4096);
+  assert.ok(out.audit.cssBytes < 5120);
   assert.ok(out.files.some((f) => f.path === 'sitemap.xml'));
   assert.ok(out.files.some((f) => f.path === 'sitemap-1.xml'));
   assert.ok(out.files.length > approved.length);

@@ -3,47 +3,48 @@
 const crypto = require('node:crypto');
 const { all, get, run, now } = require('./db');
 
-// 六套完全不同骨架：导航层级、DOM 组件顺序、栅格、URL 形态、schema 类型均不同
+// 六套完全不同骨架：导航层级、DOM 组件顺序、宽屏栅格、URL 形态、schema 类型均不同
+// 容器统一 1400-1600px 宽屏（对齐 D:/3D动态网站设计/ 的 1200-1600px 版心），杜绝内容挤在中间窄栏
 const SKELETONS = {
   editorial: {
     name: 'Editorial Journal',
     nav: 'top', hero: 'lede', order: ['hero', 'stats', 'concerns', 'products', 'useCases', 'proof', 'faq', 'about', 'contact'],
-    grid: 'max-width:1140px;margin:0 auto', columns: 'repeat(3,1fr)', gap: '24px',
+    grid: 'width:min(1440px,94%);margin:0 auto', columns: 'repeat(3,1fr)', gap: '24px',
     radius: '2px', shadow: 'none', sectionBg: '#faf9f6', header: 'static', urlStyle: 'nested',
     schema: 'Organization', heading: 'serif', accentRule: 'underline'
   },
   industrial: {
     name: 'Industrial Spec',
     nav: 'utility-topbar', hero: 'spec-sheet', order: ['stats', 'hero', 'concerns', 'proof', 'products', 'useCases', 'faq', 'contact', 'about'],
-    grid: 'max-width:1240px;margin:0 auto', columns: 'repeat(4,1fr)', gap: '14px',
+    grid: 'width:min(1600px,96%);margin:0 auto', columns: 'repeat(4,1fr)', gap: '18px',
     radius: '0px', shadow: 'none', sectionBg: '#f1f5f9', header: 'sticky', urlStyle: 'nested',
-    schema: 'Manufacturer', heading: 'sans', accentRule: 'border-left'
+    schema: 'Manufacturer', heading: 'display', accentRule: 'border-left'
   },
   catalog: {
     name: 'Catalog Directory',
     nav: 'sidebar', hero: 'compact', order: ['hero', 'concerns', 'products', 'useCases', 'stats', 'proof', 'faq', 'about', 'contact'],
-    grid: 'width:min(1320px,96%);margin:0 auto', columns: 'repeat(2,1fr)', gap: '18px',
+    grid: 'width:min(1520px,96%);margin:0 auto', columns: 'repeat(3,1fr)', gap: '20px',
     radius: '6px', shadow: '0 1px 2px rgba(0,0,0,.06)', sectionBg: '#ffffff', header: 'sidebar', urlStyle: 'nested',
     schema: 'Store', heading: 'sans', accentRule: 'pill'
   },
   minimal: {
     name: 'Minimal Monograph',
     nav: 'centered', hero: 'centered', order: ['hero', 'about', 'concerns', 'products', 'useCases', 'proof', 'faq', 'contact', 'stats'],
-    grid: 'max-width:780px;margin:0 auto', columns: '1fr', gap: '36px',
+    grid: 'width:min(1400px,94%);margin:0 auto', columns: 'repeat(3,1fr)', gap: '28px',
     radius: '0px', shadow: 'none', sectionBg: '#ffffff', header: 'static', urlStyle: 'nested',
-    schema: 'Organization', heading: 'serif', accentRule: 'dot'
+    schema: 'Organization', heading: 'sans', accentRule: 'dot'
   },
   split: {
     name: 'Split Canvas',
     nav: 'floating', hero: 'split-screen', order: ['hero', 'concerns', 'useCases', 'products', 'stats', 'proof', 'faq', 'about', 'contact'],
-    grid: 'width:min(1180px,92%);margin:0 auto', columns: 'repeat(3,1fr)', gap: '22px',
+    grid: 'width:min(1480px,94%);margin:0 auto', columns: 'repeat(3,1fr)', gap: '24px',
     radius: '18px', shadow: '0 18px 45px -30px rgba(15,23,42,.35)', sectionBg: '#f8fafc', header: 'floating', urlStyle: 'nested',
-    schema: 'ProfessionalService', heading: 'sans', accentRule: 'softbox'
+    schema: 'ProfessionalService', heading: 'display', accentRule: 'softbox'
   },
   magazine: {
     name: 'Magazine Index',
     nav: 'masthead', hero: 'banner', order: ['hero', 'products', 'useCases', 'concerns', 'stats', 'proof', 'faq', 'about', 'contact'],
-    grid: 'max-width:1280px;margin:0 auto', columns: 'repeat(3,1fr)', gap: '20px',
+    grid: 'width:min(1600px,96%);margin:0 auto', columns: 'repeat(4,1fr)', gap: '20px',
     radius: '10px', shadow: '0 8px 24px -20px rgba(0,0,0,.25)', sectionBg: '#fffdf8', header: 'masthead', urlStyle: 'nested',
     schema: 'Article', heading: 'display', accentRule: 'bar'
   }
@@ -60,11 +61,51 @@ const PALETTES = [
   { ink: '#172554', primary: '#0369a1', accent: '#fbbf24', bg: '#fcfdff', soft: '#f0f9ff', line: '#d8e9f5' }
 ];
 
-const FONTS = {
-  serif: 'Georgia,"Times New Roman",serif',
-  sans: 'system-ui,-apple-system,"Segoe UI",Roboto,sans-serif',
-  display: '"Arial Narrow","Helvetica Neue",Arial,sans-serif'
-};
+// 参考 D:/3D动态网站设计/ 的 display / body / mono 三层字体体系。
+// 自包含系统字体栈，不引入 Google Fonts 外部阻塞资源；不同站点用不同搭配避免模板指纹雷同。
+const FONT_PAIRS = [
+  {
+    name: 'B2B / IBM Plex',
+    heading: '"Bahnschrift","Avenir Next","Segoe UI Variable Display","Segoe UI",sans-serif',
+    body: 'Inter,"Segoe UI",system-ui,-apple-system,Roboto,sans-serif',
+    mono: '"IBM Plex Mono","Cascadia Mono",Consolas,monospace'
+  },
+  {
+    name: 'Corporate / Space Grotesk',
+    heading: '"Space Grotesk","Bahnschrift","Avenir Next","Segoe UI",sans-serif',
+    body: 'Inter,"Segoe UI",system-ui,-apple-system,sans-serif',
+    mono: '"Space Mono","Cascadia Mono",Consolas,monospace'
+  },
+  {
+    name: 'Eco / Syne',
+    heading: 'Syne,"Trebuchet MS","Gill Sans","Avenir Next",sans-serif',
+    body: 'Inter,"Segoe UI",system-ui,sans-serif',
+    mono: '"JetBrains Mono","Cascadia Mono",Consolas,monospace'
+  },
+  {
+    name: 'Industrial / JetBrains Mono',
+    heading: 'Inter,"Bahnschrift","Segoe UI",sans-serif',
+    body: 'Inter,"Segoe UI",system-ui,sans-serif',
+    mono: '"JetBrains Mono","Cascadia Mono",Consolas,monospace'
+  },
+  {
+    name: 'Minimal / Manrope',
+    heading: 'Manrope,"Segoe UI Variable Display","Avenir Next","Segoe UI",sans-serif',
+    body: 'Manrope,"Segoe UI",system-ui,sans-serif',
+    mono: 'Consolas,"Cascadia Mono",monospace'
+  },
+  {
+    name: 'Editorial / Georgia',
+    heading: 'Georgia,"Iowan Old Style","Times New Roman",serif',
+    body: 'Inter,"Segoe UI",system-ui,sans-serif',
+    mono: '"Cascadia Mono",Consolas,monospace'
+  }
+];
+
+function fontPairFor(seed, headingKind) {
+  const byKind = headingKind === 'serif' ? [5, 2, 1] : headingKind === 'display' ? [0, 3, 1] : [4, 3, 0, 2];
+  return FONT_PAIRS[byKind[parseInt(seed.slice(26, 28), 16) % byKind.length]];
+}
 
 function hash(str) {
   return crypto.createHash('sha256').update(String(str)).digest('hex');
@@ -118,11 +159,13 @@ function generateProfile(site, opts = {}) {
   const palette = { ...PALETTES[parseInt(seed.slice(8, 16), 16) % PALETTES.length] };
   const cls = 'd' + seed.slice(16, 22); // 每站唯一类名前缀，生成物无统一平台标记
   const varPrefix = `--${cls}-`;
-  const fontKey = sk.heading;
+  const pair = fontPairFor(seed, sk.heading);
   const typography = {
-    body: FONTS.sans,
-    heading: FONTS[fontKey],
-    scale: (0.94 + (parseInt(seed.slice(22, 24), 16) % 14) / 100).toFixed(2)
+    body: pair.body,
+    heading: pair.heading,
+    mono: pair.mono,
+    pairName: pair.name,
+    scale: (1.0 + (parseInt(seed.slice(22, 24), 16) % 12) / 100).toFixed(2)
   };
   const components = {
     ...sk,
@@ -166,6 +209,7 @@ function ephemeralProfile(site = {}) {
   const sk = SKELETONS[skeletonKey];
   const cls = 'e' + seed.slice(16, 22);
   const palette = PALETTES[parseInt(seed.slice(8, 16), 16) % PALETTES.length];
+  const pair = fontPairFor(seed, sk.heading);
   const components = {
     ...sk,
     classPrefix: cls,
@@ -181,7 +225,7 @@ function ephemeralProfile(site = {}) {
     name: `${sk.name} / ${cls}`,
     skeleton: skeletonKey,
     palette,
-    typography: { body: FONTS.sans, heading: FONTS[sk.heading], scale: '1' },
+    typography: { body: pair.body, heading: pair.heading, mono: pair.mono, pairName: pair.name, scale: '1' },
     components,
     fingerprint: { skeleton: skeletonKey, classPrefix: cls, urlStyle: sk.urlStyle },
     is_active: true
@@ -211,52 +255,53 @@ function renderProfileCss(profile, { detail = false } = {}) {
   const shadow = c.shadow === 'none' ? '' : `box-shadow:${c.shadow};`;
   const max = c.grid || 'max-width:1140px;margin:0 auto';
   const gap = c.gap || '20px';
-  const heading = t.heading || FONTS.sans;
-  const body = t.body || FONTS.sans;
+  const heading = t.heading || FONT_PAIRS[0].heading;
+  const body = t.body || FONT_PAIRS[0].body;
+  const mono = t.mono || FONT_PAIRS[0].mono;
   const scale = t.scale || '1';
   const border = c.accentRule === 'border-left' ? `border-left:3px solid ${primary};padding-left:14px` :
     c.accentRule === 'underline' ? `border-bottom:2px solid ${accent};display:inline-block;padding-bottom:4px` :
     c.accentRule === 'pill' ? `display:inline-block;background:${primary};border-radius:999px;padding:3px 10px` :
-    c.accentRule === 'dot' ? `text-align:center` :
+    c.accentRule === 'dot' ? `border-bottom:1px dashed ${accent};display:inline-block;padding-bottom:4px` :
     c.accentRule === 'bar' ? `border-top:4px solid ${primary};padding-top:14px` : '';
   const eyebrowColor = c.accentRule === 'pill' ? '#fff' : `var(${v}pri)`;
 
-  return `:root{${v}ink:${ink};${v}pri:${primary};${v}acc:${accent};${v}bg:${bg};${v}soft:${soft};${v}line:${line};${v}rad:${radius};${v}scale:${scale};${v}f:${body};${v}h:${heading}}
-*{box-sizing:border-box;margin:0;padding:0;overflow-wrap:anywhere}body{font:16px/1.62 var(${v}f);color:var(${v}ink);background:var(${v}bg)}a{color:inherit;text-decoration:none}img{max-width:100%;height:auto}
-.${k}-wrap{${max};padding:0 20px}.${k}-top{background:var(${v}bg);border-bottom:1px solid var(${v}line)${c.header === 'sticky' ? ';position:sticky;top:0;z-index:10' : ''}}
-.${k}-nav{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:64px;flex-wrap:wrap}
+  return `:root{${v}ink:${ink};${v}pri:${primary};${v}acc:${accent};${v}bg:${bg};${v}soft:${soft};${v}line:${line};${v}rad:${radius};${v}scale:${scale};${v}f:${body};${v}h:${heading};${v}m:${mono}}
+*{box-sizing:border-box;margin:0;padding:0;overflow-wrap:anywhere}body{font:16px/1.65 var(${v}f);color:var(${v}ink);background:var(${v}bg);-webkit-font-smoothing:antialiased}a{color:inherit;text-decoration:none}img{max-width:100%;height:auto}
+.${k}-wrap{${max};padding:0 28px}.${k}-top{background:var(${v}bg);border-bottom:1px solid var(${v}line)${c.header === 'sticky' ? ';position:sticky;top:0;z-index:10' : ''}}
+.${k}-nav{display:flex;align-items:center;justify-content:space-between;gap:20px;min-height:70px;flex-wrap:wrap}
 .${k}-side{background:var(${v}soft);border-bottom:2px solid var(${v}pri)}
-.${k}-brand{font:700 1.15rem/1 var(${v}h)}
-.${k}-links{display:flex;align-items:center;gap:20px;font-size:.9rem;font-weight:600;flex-wrap:wrap}
+.${k}-brand{font:800 1.3rem/1 var(${v}h);letter-spacing:-.02em}
+.${k}-links{display:flex;align-items:center;gap:24px;font-size:.9rem;font-weight:600;flex-wrap:wrap}
 .${k}-links>*{display:inline-flex;align-items:center;min-height:44px;white-space:nowrap}
-.${k}-cta,.${k}-btn2{display:inline-block;border:1px solid ${primary};border-radius:${c.ctaShape === 'pill' ? '999px' : radius};padding:10px 18px;font-weight:650;font-size:.9rem;white-space:nowrap}
+.${k}-cta,.${k}-btn2{display:inline-block;border:1px solid ${primary};border-radius:${c.ctaShape === 'pill' ? '999px' : radius};padding:12px 22px;font:700 .9rem/1.2 var(${v}f);white-space:nowrap}
 .${k}-cta{background:${c.ctaShape === 'outline' ? 'transparent' : primary};color:${c.ctaShape === 'outline' ? primary : '#fff'}}
 .${k}-btn2{background:transparent;color:var(${v}pri)}
-.${k}-hero{padding:60px 0 52px;background:${soft}}
-.${k}-hero h1{font:700 calc(2.1rem * var(${v}scale))/1.12 var(${v}h);margin-bottom:14px;max-width:20ch}
-.${k}-hero p{font-size:1.02rem;color:#475569;max-width:62ch}
-.${k}-eyebrow{font-size:.74rem;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:${eyebrowColor};margin-bottom:14px;${border}}
-.${k}-sec{padding:48px 0;border-top:1px solid var(${v}line)}.${k}-sec h2{font:700 calc(1.5rem * var(${v}scale))/1.2 var(${v}h);margin-bottom:18px}
+.${k}-hero{padding:76px 0 68px;background:${soft}}
+.${k}-hero h1{font:800 clamp(2.4rem,4.2vw,3.6rem)/1.08 var(${v}h);letter-spacing:-.03em;margin-bottom:18px;max-width:22ch}
+.${k}-hero p{font-size:1.1rem;color:#475569;max-width:64ch}
+.${k}-eyebrow{font:700 .74rem/1.4 var(${v}m);letter-spacing:.14em;text-transform:uppercase;color:${eyebrowColor};margin-bottom:14px;${border}}
+.${k}-sec{padding:60px 0;border-top:1px solid var(${v}line)}.${k}-sec h2{font:800 clamp(1.6rem,2.4vw,2.15rem)/1.18 var(${v}h);letter-spacing:-.025em;margin-bottom:20px}
 .${k}-grid{display:grid;grid-template-columns:${c.columns};gap:${gap}}
-.${k}-item{background:var(${v}bg);border:1px solid var(${v}line);border-radius:${radius};padding:20px;${shadow}}
-.${k}-item h3{font:650 1.04rem/1.3 var(${v}h);margin-bottom:7px}.${k}-item p,.${k}-muted{color:#475569;font-size:.9rem}
-.${k}-foot{border-top:1px solid var(${v}line);padding:20px 0;color:#64748b;font-size:.84rem;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
-${detail ? `.${k}-crumbs{font-size:.8rem;color:#64748b;padding:14px 0}.${k}-article{max-width:72ch}.${k}-article p{margin-bottom:14px}.${k}-article h2{margin:26px 0 10px}` : ''}
-.${k}-form{display:grid;gap:12px;max-width:440px}
-.${k}-form input,.${k}-form textarea{font:inherit;padding:10px 12px;border:1px solid var(${v}line);border-radius:${radius};background:#fff}
-.${k}-act{display:flex;gap:10px;flex-wrap:wrap;margin-top:18px}.${k}-pts{display:flex;gap:12px;flex-wrap:wrap;margin-top:14px;font-size:.84rem;font-weight:600}
-.${k}-certs{display:flex;gap:7px;flex-wrap:wrap;margin-top:12px}.${k}-certs span{border:1px solid var(${v}line);border-radius:999px;padding:3px 9px;font-size:.72rem;font-weight:700;color:var(${v}pri)}
-.${k}-tag{font-size:.72rem;font-weight:700;color:var(${v}pri)}.${k}-drop{position:relative}.${k}-drop summary{cursor:pointer;list-style:none}
-.${k}-menu{position:absolute;left:0;top:100%;z-index:5;min-width:165px;background:var(${v}bg);border:1px solid var(${v}line);border-radius:${radius};padding:8px;display:grid;gap:6px}.${k}-menu a{font-size:.84rem;white-space:nowrap}
+.${k}-item{background:var(${v}bg);border:1px solid var(${v}line);border-radius:${radius};padding:24px;${shadow}}
+.${k}-item h3{font:700 1.12rem/1.3 var(${v}h);margin-bottom:8px}.${k}-item p,.${k}-muted{color:#475569;font-size:.94rem}
+.${k}-foot{border-top:1px solid var(${v}line);padding:24px 0;color:#64748b;font-size:.84rem;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+${detail ? `.${k}-crumbs{font:500 .8rem/1.4 var(${v}m);color:#64748b;padding:16px 0}.${k}-article{max-width:72ch}.${k}-article p{margin-bottom:16px}.${k}-article h2{margin:28px 0 12px}` : ''}
+.${k}-form{display:grid;gap:12px;max-width:480px}
+.${k}-form input,.${k}-form textarea{font:inherit;padding:12px 14px;border:1px solid var(${v}line);border-radius:${radius};background:#fff}
+.${k}-act{display:flex;gap:12px;flex-wrap:wrap;margin-top:22px}.${k}-pts{display:flex;gap:16px;flex-wrap:wrap;margin-top:18px;font:600 .85rem/1.4 var(${v}m)}
+.${k}-certs{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}.${k}-certs span{border:1px solid var(${v}line);border-radius:999px;padding:4px 11px}
+.${k}-certs span,.${k}-tag{font:700 .74rem/1.4 var(${v}m);color:var(${v}pri)}.${k}-drop{position:relative}.${k}-drop summary{cursor:pointer;list-style:none}
+.${k}-menu{position:absolute;left:0;top:100%;z-index:5;min-width:180px;background:var(${v}bg);border:1px solid var(${v}line);border-radius:${radius};padding:8px;display:grid;gap:6px}.${k}-menu a{font-size:.84rem;white-space:nowrap}
 .${k}-drop:last-of-type .${k}-menu{left:auto;right:0}
-.${k}-faq details{border-top:1px solid var(${v}line);padding:10px 0}.${k}-faq summary{cursor:pointer;font-weight:650}.${k}-faq p{margin-top:6px}
+.${k}-faq details{border-top:1px solid var(${v}line);padding:12px 0}.${k}-faq summary{cursor:pointer;font-weight:700}.${k}-faq p{margin-top:8px}
 @media(min-width:1024px){.${k}-nav,.${k}-links{flex-wrap:nowrap}}
-@media(max-width:1023px){.${k}-nav{justify-content:flex-start;gap:10px}.${k}-links{gap:12px}.${k}-menu{position:static;margin-top:6px;min-width:0}}
-@media(max-width:760px){.${k}-grid{grid-template-columns:1fr}.${k}-hero{padding:40px 0}}
+@media(max-width:1023px){.${k}-nav{justify-content:flex-start;gap:10px}.${k}-links{gap:12px}.${k}-menu{position:static;margin-top:6px;min-width:0}.${k}-grid{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:640px){.${k}-grid{grid-template-columns:1fr}.${k}-hero{padding:44px 0}.${k}-wrap{padding:0 18px}}
 `;
 }
 
 module.exports = {
-  SKELETONS, PALETTES, generateProfile, ensureProfile, getActiveProfile, listProfiles, ephemeralProfile,
+  SKELETONS, PALETTES, FONT_PAIRS, generateProfile, ensureProfile, getActiveProfile, listProfiles, ephemeralProfile,
   serializeProfile, renderProfileCss, profileStructureHash, hash
 };

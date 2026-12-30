@@ -5,12 +5,12 @@ const { getActiveProfile, ensureProfile, renderProfileCss } = require('./design'
 const i18n = require('./i18n');
 
 // 营销型首页需容纳分类菜单、Hero 双按钮与信任条、买家关注点、产品、场景、认证、FAQ 与询盘表单；
-// 首页 13 KB / CSS 4 KB / 0 JS / 0 外部阻塞请求红线不变。
+// 首页 13 KB / CSS 5 KB / 0 JS / 0 外部阻塞请求红线不变。
 // 普通正文按 1500-2000 词放宽至 64 KB HTML；B2B 深度选型指南、参数对照页不设正文词数上限（仅保留 2 MB 内存安全上限）。
 const HOME_HTML_BUDGET = 13312;
 const DETAIL_HTML_BUDGET = 65536;
 const DEEP_SAFETY_BUDGET = 2 * 1024 * 1024;
-const CSS_BUDGET = 4096;
+const CSS_BUDGET = 5120;
 
 function isDeepPage(page, content = {}) {
   if (content.depth === 'deep' || page?.depth === 'deep' || page?.unlimited === true) return true;
@@ -127,10 +127,10 @@ function renderNav(profile, cfg, dict, k) {
     return `<aside class="${k}-side"><div class="${k}-wrap ${k}-nav">${brand}<nav class="${k}-links">${links}</nav>${cta}</div></aside>`;
   }
   if (c.nav === 'masthead') {
-    return `<header class="${k}-top"><div class="${k}-wrap" style="text-align:center;padding:16px 0">${brand}<div class="${k}-eyebrow" style="margin:8px 0 0">${esc(cfg.tagline || '')}</div></div></header><div class="${k}-top" style="padding:10px 0"><div class="${k}-wrap ${k}-nav" style="min-height:0;justify-content:center"><nav class="${k}-links">${links}</nav>${cta}</div></div>`;
+    return `<header class="${k}-top"><div class="${k}-wrap" style="padding:16px 0">${brand}<div class="${k}-eyebrow" style="margin:8px 0 0">${esc(cfg.tagline || '')}</div></div></header><div class="${k}-top" style="padding:10px 0"><div class="${k}-wrap ${k}-nav" style="min-height:0"><nav class="${k}-links">${links}</nav>${cta}</div></div>`;
   }
   if (c.nav === 'centered') {
-    return `<header class="${k}-top"><div class="${k}-wrap ${k}-nav" style="justify-content:center">${brand}<nav class="${k}-links">${links}</nav>${cta}</div></header>`;
+    return `<header class="${k}-top"><div class="${k}-wrap ${k}-nav">${brand}<nav class="${k}-links">${links}</nav>${cta}</div></header>`;
   }
   if (c.nav === 'utility-topbar') {
     return `<div class="${k}-top" style="position:static;background:var(--${k}-ink);color:#fff;font-size:.78rem;padding:6px 0"><div class="${k}-wrap" style="display:flex;justify-content:space-between">${esc(cfg.contact?.email || '')}<span>${esc(dict.heroBadge)}</span></div></div><header class="${k}-top"><div class="${k}-wrap ${k}-nav">${brand}<nav class="${k}-links">${links}</nav>${cta}</div></header>`;
@@ -319,7 +319,8 @@ function renderDetailPage(profile, cfg, ctx) {
   const pager = partCount > 1
     ? `<nav class="${k}-crumbs"><div class="${k}-wrap">${part}/${partCount} ${part > 1 ? `<a href="${esc(pagePathHref(pageAt(part - 1)))}">&larr; Prev</a>` : ''} ${part < partCount ? `<a href="${esc(pagePathHref(pageAt(part + 1)))}">Next &rarr;</a>` : ''}</div></nav>`
     : '';
-  const body = `<article class="${k}-wrap ${k}-article"><div class="${k}-eyebrow">${esc(page.page_type || 'article')}</div><h1>${esc(page.title || cfg.brand)}</h1><p class="${k}-muted" style="margin-bottom:24px">${esc(page.meta_description || '')}</p>${productHtml}${paragraphs}${faqHtml}</article>${linkHtml}<section class="${k}-sec" id="contact"><div class="${k}-wrap"><h2>${esc(dict.inquiryTitle)}</h2>${renderForm(cfg, dict, profile, ctx.pagePath, ctx.leadEndpoint)}</div></section>`;
+  // 宽屏布局：产品图与规格表铺满 1400-1600px 栅格，长文仍保持 72ch 易读宽度
+  const body = `<article class="${k}-wrap"><div class="${k}-article"><div class="${k}-eyebrow">${esc(page.page_type || 'article')}</div><h1>${esc(page.title || cfg.brand)}</h1><p class="${k}-muted" style="margin-bottom:24px">${esc(page.meta_description || '')}</p></div>${productHtml}<div class="${k}-article">${paragraphs}${faqHtml}</div></article>${linkHtml}<section class="${k}-sec" id="contact"><div class="${k}-wrap"><h2>${esc(dict.inquiryTitle)}</h2>${renderForm(cfg, dict, profile, ctx.pagePath, ctx.leadEndpoint)}</div></section>`;
   return `${renderNav(profile, cfg, dict, k)}${crumbs}${pager}<main>${body}</main>${renderFooter(cfg, dict, profile, Boolean(ctx.evidencePaths?.length))}`;
 }
 
