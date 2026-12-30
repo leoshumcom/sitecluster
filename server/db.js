@@ -236,8 +236,22 @@ CREATE TABLE IF NOT EXISTS asset_manifests (
   site_id TEXT PRIMARY KEY,
   manifest_json TEXT NOT NULL DEFAULT '{}',
   headers_hash TEXT NOT NULL DEFAULT '',
+  redirects_hash TEXT NOT NULL DEFAULT '',
   files_count INTEGER NOT NULL DEFAULT 0,
   updated_at TEXT NOT NULL
+);
+
+-- 旧版 URL 301 迁移规则（人工确认后导入，禁止自动臆造）
+CREATE TABLE IF NOT EXISTS site_redirects (
+  id TEXT PRIMARY KEY,
+  site_id TEXT NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
+  from_path TEXT NOT NULL,
+  to_path TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT '301' CHECK(status IN ('301','302','410')),
+  note TEXT DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(site_id, from_path)
 );
 
 CREATE TABLE IF NOT EXISTS health_checks (
@@ -503,6 +517,7 @@ ensureColumn('accounts', 'rate_limit_per_min', 'INTEGER NOT NULL DEFAULT 60');
 ensureColumn('accounts', 'fail_streak', 'INTEGER NOT NULL DEFAULT 0');
 ensureColumn('accounts', 'circuit_until', 'TEXT');
 ensureColumn('deployments', 'diff_json', "TEXT NOT NULL DEFAULT '{}'");
+ensureColumn('asset_manifests', 'redirects_hash', "TEXT NOT NULL DEFAULT ''");
 ensureColumn('pages', 'product_id', 'TEXT');
 ensureColumn('sites', 'lang', "TEXT NOT NULL DEFAULT 'en'");
 ensureColumn('pages', 'fact_check_json', "TEXT NOT NULL DEFAULT '{}'");

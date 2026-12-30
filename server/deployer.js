@@ -177,12 +177,12 @@ async function deploySite(siteId, { trigger = 'manual', full = false } = {}) {
 
   try {
     const { pages, profile } = siteContentInputs(siteId);
-    const { cfg, files, headers, audit } = generateSiteFiles(parseJson(template?.config_json), parseJson(site.config_json), site, { pages, profile });
+    const { cfg, files, headers, redirects, audit } = generateSiteFiles(parseJson(template?.config_json), parseJson(site.config_json), site, { pages, profile });
     if (!audit.pass) {
       throw new Error(`性能门禁未通过: ${audit.violations.join('; ')}`);
     }
     syncPageCount(siteId);
-    const diff = diffManifest(siteId, files, headers, { full });
+    const diff = diffManifest(siteId, files, headers, { full, redirects: redirects || '' });
     let zoneId = site.zone_id;
     let deploymentUrl = `https://${site.project_name}.pages.dev`;
 
@@ -193,12 +193,12 @@ async function deploySite(siteId, { trigger = 'manual', full = false } = {}) {
       zoneId = zoneId || `demo_zone_${slugifyDomain(rootDomain(site.domain))}`;
       log({ level: 'info', scope: 'deploy', targetId: siteId, action: 'deploy.assets',
         message: `生成 ${diff.total} 个静态资源，差量上传 ${diff.uploaded} 个、复用 ${diff.reused} 个（演示）`, detail: diff });
-      saveManifest(siteId, { manifest: diff.manifest, headersHash: diff.headersHash, filesCount: diff.total });
+      saveManifest(siteId, { manifest: diff.manifest, headersHash: diff.headersHash, redirectsHash: diff.redirectsHash, filesCount: diff.total });
     } else {
       const client = clientForAccount(account);
       await client.ensurePagesProject(account.account_id, site.project_name);
       await client.uploadAssetBatch(account.account_id, site.project_name, diff.uploads, diff.manifest);
-      const created = await client.createPagesDeployment(account.account_id, site.project_name, { manifest: diff.manifest, headers });
+      const created = await client.createPagesDeployment(account.account_id, site.project_name, { manifest: diff.manifest, headers, redirects: redirects || '' });
       deploymentUrl = created.url || deploymentUrl;
       // Poll deployment until done (max 12 * 2s = 24s).
       let status = created;
@@ -213,7 +213,7 @@ async function deploySite(siteId, { trigger = 'manual', full = false } = {}) {
       }
       zoneId = await ensureDns(client, account, site);
       if (zoneId) await client.purgeCache(zoneId).catch(() => {});
-      saveManifest(siteId, { manifest: diff.manifest, headersHash: diff.headersHash, filesCount: diff.total });
+      saveManifest(siteId, { manifest: diff.manifest, headersHash: diff.headersHash, redirectsHash: diff.redirectsHash, filesCount: diff.total });
       log({ level: 'success', scope: 'deploy', targetId: siteId, action: 'deploy.pages',
         message: `Pages 部署完成: ${deploymentUrl}（差量上传 ${diff.uploaded}/${diff.total}，节省 ${diff.savedRatio}%）`, detail: diff });
     }

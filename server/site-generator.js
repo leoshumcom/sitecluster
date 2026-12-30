@@ -50,6 +50,7 @@ function mergeConfig(templateConfig = {}, siteConfig = {}, site = {}) {
     }
   };
   cfg.brand = cfg.brand || site.name;
+  cfg.siteName = cfg.siteName || cfg.brand;
   cfg.domain = site.domain;
   const rawLang = site.lang || siteConfig.lang || templateConfig.lang;
   cfg.langCode = i18n.normalizeLang(rawLang) || i18n.legacyLang(rawLang) || 'en';
@@ -120,7 +121,7 @@ function renderNavLinks(cfg, dict, k, c) {
 function renderNav(profile, cfg, dict, k) {
   const c = profile.components || {};
   const links = renderNavLinks(cfg, dict, k, c);
-  const brand = `<a class="${k}-brand" href="/">${esc(cfg.brand)}</a>`;
+  const brand = `<a class="${k}-brand" href="/">${esc(cfg.siteName || cfg.brand)}</a>`;
   const cta = `<a class="${k}-cta" href="#contact">${esc(cfg.cta?.primary || dict.getQuote)}</a>`;
   if (c.nav === 'sidebar') {
     return `<aside class="${k}-side"><div class="${k}-wrap ${k}-nav">${brand}<nav class="${k}-links">${links}</nav>${cta}</div></aside>`;
@@ -155,7 +156,7 @@ function renderForm(cfg, dict, profile, pagePath, leadEndpoint) {
 function renderFooter(cfg, dict, profile, hasEvidence = false) {
   const k = profile.components.classPrefix;
   const right = hasEvidence ? `<a href="/evidence">${esc(dict.evidence)}</a>` : esc(cfg.domain);
-  return `<footer class="${k}-foot"><div class="${k}-wrap" style="display:flex;justify-content:space-between;gap:12px;width:100%;flex-wrap:wrap"><span>&copy; ${new Date().getFullYear()} ${esc(cfg.brand)}. ${esc(dict.rights)}.</span><span>${right}</span></div></footer>`;
+  return `<footer class="${k}-foot"><div class="${k}-wrap" style="display:flex;justify-content:space-between;gap:12px;width:100%;flex-wrap:wrap"><span>&copy; ${new Date().getFullYear()} ${esc(cfg.siteName || cfg.brand)}. ${esc(dict.rights)}.</span><span>${right}</span></div></footer>`;
 }
 
 function renderEntityBlock(entity, dict, k) {
@@ -325,12 +326,11 @@ function schemaForPage(profile, cfg, page, canonical, ctxProduct = null, ctxEvid
   const c = cfg.contact || {};
   const ent = ctxEvidence?.entity || {};
   const org = {
-    '@type': profile.components?.schema || 'Organization',
-    name: cfg.brand,
+    '@type': 'Organization',
+    name: cfg.siteName || cfg.brand,
     legalName: ent.legal_name || undefined,
     identifier: ent.registration_no || undefined,
     url: `https://${cfg.domain}/`,
-    description: cfg.seo?.description || cfg.tagline,
     email: ent.email || c.email || undefined,
     telephone: ent.phone || c.phone || undefined,
     address: ent.address ? { '@type': 'PostalAddress', streetAddress: ent.address } : undefined
@@ -352,7 +352,17 @@ function schemaForPage(profile, cfg, page, canonical, ctxProduct = null, ctxEvid
       ]
     };
   }
-  if (!page || page.page_type === 'home') return { ...base, ...org };
+  if (!page || page.page_type === 'home') return {
+    ...base,
+    '@graph': [
+      {
+        '@type': 'WebSite',
+        name: cfg.siteName || cfg.brand,
+        url: `https://${cfg.domain}/`
+      },
+      org
+    ]
+  };
   const type = page.page_type;
   const specific = type === 'product'
     ? {
@@ -394,7 +404,7 @@ function renderPageHtml(profile, cfg, ctx) {
     page?.product_id ? ctx.productById?.get(page.product_id) : null,
     evItem ? { item: evItem, entity: ctx.evidenceBundle?.entity || {} } : null
   ));
-  const head = `<!DOCTYPE html><html lang="${cfg.lang}" dir="${cfg.dir || 'ltr'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><meta name="description" content="${esc(desc)}"><meta property="og:locale" content="${esc(cfg.ogLocale || 'en_US')}"><link rel="canonical" href="${esc(canonical)}"><style>${css}</style><script type="application/ld+json">${schema}</script></head>`;
+  const head = `<!DOCTYPE html><html lang="${cfg.lang}" dir="${cfg.dir || 'ltr'}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><meta name="description" content="${esc(desc)}"><meta property="og:site_name" content="${esc(cfg.siteName || cfg.brand)}"><meta property="og:locale" content="${esc(cfg.ogLocale || 'en_US')}"><link rel="canonical" href="${esc(canonical)}"><style>${css}</style><script type="application/ld+json">${schema}</script></head>`;
   return `${head}<body>${body}</body></html>`;
 }
 
@@ -564,10 +574,14 @@ function generateSiteFiles(templateConfig, siteConfig, site, options = {}) {
   const paths = ['/', ...contentPaths, ...evidencePaths];
   files.push(...sitemapsFromPaths(cfg.domain, paths));
   files.push({ path: 'robots.txt', content: `User-agent: *\nAllow: /\nSitemap: https://${cfg.domain}/sitemap.xml\n`, contentType: guessContentType('robots.txt') });
+  const redirectMod = require('./redirects');
+  const redirectRows = site?.id ? redirectMod.listRedirects(site.id, cfg.domain) : [];
+  const redirects = redirectMod.buildRedirectsFile(redirectRows);
+  files.push({ path: '404.html', content: redirectMod.render404Html(cfg, renderProfileCss(profile)), contentType: guessContentType('404.html') });
 
   const headers = `/*\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin-when-cross-origin\n  X-Frame-Options: SAMEORIGIN\n`;
   const audit = auditFiles(files, metrics, profile);
-  return { cfg, profile, files, headers, metrics, audit };
+  return { cfg, profile, files, headers, redirects, metrics, audit };
 }
 
 function getSettingValue(key, fallback = '') {

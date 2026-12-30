@@ -26,6 +26,7 @@ const products = require('./products');
 const crawler = require('./crawler');
 const images = require('./image-recipes');
 const evidence = require('./evidence');
+const redirects = require('./redirects');
 const factChecker = require('./fact-check');
 const keywordPlanner = require('./keyword-planner');
 const siteDocuments = require('./site-documents');
@@ -846,6 +847,20 @@ async function handleApi(req, res, url, preloadedBody) {
   // --- Batch 7: E-E-A-T 证据层与事实核验 ---
   if (path === '/api/evidence/overview' && method === 'GET') {
     return json(res, evidence.overview());
+  }
+  if (seg[0] === 'sites' && seg[2] === 'redirects' && seg.length === 3 && method === 'GET') {
+    const site = get('SELECT id, domain FROM sites WHERE id=?', [seg[1]]);
+    if (!site) return fail(res, 404, '站点不存在');
+    return json(res, { items: redirects.listRedirects(site.id, site.domain), file: `private/sites/${site.domain}/redirects.csv` });
+  }
+  if (seg[0] === 'sites' && seg[2] === 'redirects' && seg.length === 3 && method === 'POST') {
+    try {
+      const csv = typeof body.csv === 'string' ? body.csv : '';
+      if (!csv.trim()) return fail(res, 400, '缺少 csv 内容');
+      const r = redirects.importRedirects(seg[1], csv);
+      const site = get('SELECT id, domain FROM sites WHERE id=?', [seg[1]]);
+      return json(res, { imported: r.imported, items: redirects.listRedirects(seg[1], site?.domain) }, 201);
+    } catch (err) { return fail(res, 400, err.message); }
   }
   if (seg[0] === 'sites' && seg[2] === 'entity' && seg.length === 3 && method === 'GET') {
     return json(res, { entity: evidence.getEntity(seg[1]) });

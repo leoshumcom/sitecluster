@@ -33,16 +33,17 @@ function computeEntries(files = []) {
 
 function loadManifest(siteId) {
   const row = get('SELECT * FROM asset_manifests WHERE site_id=?', [siteId]);
-  if (!row) return { manifest: {}, headersHash: '', filesCount: 0, updatedAt: '' };
+  if (!row) return { manifest: {}, headersHash: '', redirectsHash: '', filesCount: 0, updatedAt: '' };
   try {
     return {
       manifest: JSON.parse(row.manifest_json || '{}'),
       headersHash: row.headers_hash || '',
+      redirectsHash: row.redirects_hash || '',
       filesCount: row.files_count || 0,
       updatedAt: row.updated_at || ''
     };
   } catch {
-    return { manifest: {}, headersHash: '', filesCount: 0, updatedAt: '' };
+    return { manifest: {}, headersHash: '', redirectsHash: '', filesCount: 0, updatedAt: '' };
   }
 }
 
@@ -50,10 +51,11 @@ function loadManifest(siteId) {
  * 对比上次成功部署的 manifest，产出本次需要实际上传的资产 key 集合。
  * Cloudflare Pages 资产库按 BLAKE3 key 内容寻址，未变化的 key 可直接复用。
  */
-function diffManifest(siteId, files = [], headers = '', { full = false } = {}) {
+function diffManifest(siteId, files = [], headers = '', { full = false, redirects = '' } = {}) {
   const entries = computeEntries(files);
-  const previous = full ? { manifest: {}, headersHash: '' } : loadManifest(siteId);
+  const previous = full ? { manifest: {}, headersHash: '', redirectsHash: '' } : loadManifest(siteId);
   const headersHash = sha256(headers);
+  const redirectsHash = sha256(redirects);
   const manifest = {};
   const uploadByKey = new Map();
   let reused = 0;
@@ -89,22 +91,24 @@ function diffManifest(siteId, files = [], headers = '', { full = false } = {}) {
     changed,
     removed,
     headersChanged: previous.headersHash !== headersHash,
+    redirectsChanged: previous.redirectsHash !== redirectsHash,
     uploadBytes: Math.round(uploadBytes),
     totalBytes,
     savedRatio: totalBytes ? Number(((1 - uploadBytes / totalBytes) * 100).toFixed(1)) : 0,
     previousDeployedAt: previous.updatedAt || null
   };
-  return { ...diff, entries, manifest, uploads: [...uploadByKey.values()], headersHash, diff };
+  return { ...diff, entries, manifest, uploads: [...uploadByKey.values()], headersHash, redirectsHash, diff };
 }
 
-function saveManifest(siteId, { manifest, headersHash, filesCount }) {
+function saveManifest(siteId, { manifest, headersHash, redirectsHash = '', filesCount }) {
   const stamp = now();
-  run(`INSERT INTO asset_manifests (site_id, manifest_json, headers_hash, files_count, updated_at)
-       VALUES (?,?,?,?,?)
+  run(`INSERT INTO asset_manifests (site_id, manifest_json, headers_hash, redirects_hash, files_count, updated_at)
+       VALUES (?,?,?,?,?,?)
        ON CONFLICT(site_id) DO UPDATE SET
          manifest_json=excluded.manifest_json, headers_hash=excluded.headers_hash,
+         redirects_hash=excluded.redirects_hash,
          files_count=excluded.files_count, updated_at=excluded.updated_at`,
-    [siteId, JSON.stringify(manifest), headersHash, filesCount, stamp]);
+    [siteId, JSON.stringify(manifest), headersHash, redirectsHash, filesCount, stamp]);
   return { savedAt: stamp, filesCount };
 }
 

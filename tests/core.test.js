@@ -46,7 +46,7 @@ test('生成 B2B 静态站包含 SEO 与站点配置', () => {
     domain: 'custom-brand.com', name: 'Custom Site', template_id: tpl.id
   });
   assert.equal(cfg.brand, 'CustomBrand');
-  assert.deepEqual(files.map((f) => f.path), ['index.html', 'sitemap.xml', 'sitemap-1.xml', 'robots.txt']);
+  assert.deepEqual(files.map((f) => f.path), ['index.html', 'sitemap.xml', 'sitemap-1.xml', 'robots.txt', '404.html']);
   const html = files[0].content;
   assert.match(html, /Custom SEO Title/);
   assert.match(html, /https:\/\/custom-brand\.com\//);
