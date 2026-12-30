@@ -251,7 +251,9 @@ ${certs ? `<div class="${k}-certs" style="${isCenter ? 'justify-content:center' 
       const desc = String(p.desc || p.description || p.summary || '').slice(0, 100);
       const tag = p.badge || p.cert ? `<div class="${k}-tag">${esc(p.badge || p.cert)}</div>` : '';
       const meta = p.spec || p.moq ? `<p class="${k}-muted" style="font-size:.82rem;margin-top:6px">${esc([p.spec, p.moq].filter(Boolean).join(' · '))}</p>` : '';
-      const cta = `<p style="margin-top:8px"><a href="${esc(p.href || '#contact')}" style="font-weight:650;color:var(--${k}-pri)">${esc(p.href ? dict.viewMore : dict.getQuote)} &rarr;</a></p>`;
+      const cta = p.href
+        ? `<p style="margin-top:8px"><a href="${esc(p.href)}" style="font-weight:650">${esc(dict.viewMore)} &rarr;</a></p>`
+        : `<p style="margin-top:8px"><a href="#contact" style="font-weight:650;color:var(--${k}-pri)">${esc(dict.getQuote)} &rarr;</a></p>`;
       return `<div class="${k}-item">${imgHtml}${tag}<h3>${esc(p.name || p.title || p.sku)}</h3><p>${esc(desc)}</p>${meta}${cta}</div>`;
     }).join('');
     return `<section class="${k}-sec" id="products"><div class="${k}-wrap"><div class="${k}-eyebrow">${esc(dict.products)}</div><div class="${k}-grid">${cards}</div></div></section>`;
@@ -529,12 +531,14 @@ function generateSiteFiles(templateConfig, siteConfig, site, options = {}) {
     productImageMap,
     productById
   };
+  const productPageByProduct = new Map(pages.filter((p) => p.product_id && p.page_type === 'product').map((p) => [p.product_id, pagePathHref(p.path)]));
   const homeCtx = {
     ...baseCtx,
     page: null,
     pagePath: '/',
     productImageMap,
     productById,
+    siteProducts: pList.map((p) => ({ ...p, href: productPageByProduct.get(p.id) || '' })),
     relatedProducts: pages.filter((p) => p.page_type === 'product').slice(0, 2).map((p) => ({
       name: p.title.slice(0, 64), desc: (p.meta_description || '').slice(0, 60), path: p.path
     }))
